@@ -757,7 +757,7 @@ class Api:
         """
         if self._quitting:
             return True
-        if self.close_to_tray_enabled():
+        if self.close_to_tray_enabled() and getattr(self._tray_icon, "visible", False):
             self.hide_main()
             return False
         self.request_close()
@@ -1499,15 +1499,29 @@ def _start_tray_icon(api: "Api") -> None:
     def on_quit(icon, item):
         api.quit_app()
 
-    menu = pystray.Menu(
-        pystray.MenuItem("Apri Phis", on_open, default=True),
-        pystray.MenuItem("Mini-Phis", on_mini),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Esci definitivamente", on_quit),
-    )
-    icon = pystray.Icon("Phis", image, config.ASSISTANT_NAME, menu)
+    try:
+        menu = pystray.Menu(
+            pystray.MenuItem("Apri Phis", on_open, default=True),
+            pystray.MenuItem("Mini-Phis", on_mini),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Esci definitivamente", on_quit),
+        )
+        icon = pystray.Icon("Phis", image, config.ASSISTANT_NAME, menu)
+    except Exception as exc:
+        api._emit_log(f"[System tray] Icona non disponibile: {exc}\n")
+        return
     api._tray_icon = icon
-    threading.Thread(target=icon.run, name="phis-tray", daemon=True).start()
+
+    def run_icon() -> None:
+        try:
+            icon.run()
+        except Exception as exc:
+            api._emit_log(f"[System tray] Avvio non riuscito: {exc}\n")
+        finally:
+            if api._tray_icon is icon:
+                api._tray_icon = None
+
+    threading.Thread(target=run_icon, name="phis-tray", daemon=True).start()
 
 
 def main() -> None:
