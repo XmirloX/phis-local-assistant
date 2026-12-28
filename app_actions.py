@@ -298,25 +298,12 @@ def _is_teams_url(uri: str) -> bool:
         "teams.microsoft.com", "teams.live.com"}
 
 
-_CMD_META_RE = re.compile(r'[&|^%<>!"\r\n\x00]')
-
-
-def _validate_cmd_script_args(args: list[str]) -> None:
-    """Rifiuta caratteri interpretati da cmd.exe negli argomenti verso .cmd/.bat."""
-    for arg in args:
-        text = str(arg)
-        if _CMD_META_RE.search(text):
-            raise ValueError(
-                "Argomento non consentito per script .cmd/.bat: contiene caratteri speciali della shell."
-            )
-
-
 def _popen_cli(exe: str, args: list[str]) -> None:
-    """Lancia un eseguibile o script .cmd/.bat senza shell=True e bloccando metacaratteri cmd."""
+    """Avvia eseguibili espliciti, escludendo gli script batch."""
     exe_str = str(exe)
+    if not exe_str.rstrip(" .").casefold().endswith(".exe"):
+        raise ValueError("È richiesto un eseguibile .exe; gli script batch sono bloccati.")
     safe_args = [str(a) for a in args]
-    if exe_str.lower().endswith((".cmd", ".bat")):
-        _validate_cmd_script_args(safe_args)
     subprocess.Popen([exe_str, *safe_args], shell=False)
 
 

@@ -583,9 +583,13 @@ def _launch_resolution(resolution: dict[str, str]) -> tuple[bool, str]:
             path = _find_executable(target)
             if path is None:
                 return False, f"Non trovo l'eseguibile «{target}» per {label}."
+            if not str(path).rstrip(" .").casefold().endswith(".exe"):
+                return False, "Gli script batch non possono essere avviati."
             subprocess.Popen([str(path)], shell=False)
             return True, f"Avviata applicazione: {label}."
         if kind in {"uri", "lnk"}:
+            if kind == "lnk" and _shortcut_references_batch(target):
+                return False, "Il collegamento a uno script batch è bloccato."
             if kind == "uri" and not re.fullmatch(
                     r"ms-(?:settings|paint|windows-store):[^\s]*", target, re.I):
                 return False, "URI applicazione non consentito."
@@ -603,6 +607,17 @@ _SENSITIVE_EXE_IN_BYTES_RE = re.compile(
     r"(?:^|[\\/\"'\s\x00])(" + "|".join(re.escape(e) for e in sorted(config.SENSITIVE_APP_EXES)) + r")(?=$|[\\/\"'\s\x00])",
     re.IGNORECASE,
 )
+
+
+def _shortcut_references_batch(lnk_path: str | Path) -> bool:
+    """Blocca collegamenti illeggibili o contenenti riferimenti a script batch."""
+    try:
+        data = Path(lnk_path).read_bytes()
+    except OSError:
+        return True
+    chunks = (data.decode("latin-1"), data.decode("utf-16-le", errors="ignore"),
+              data[1:].decode("utf-16-le", errors="ignore"))
+    return any(re.search(r"\.(?:cmd|bat)\b", chunk, re.I) for chunk in chunks)
 
 
 def _shortcut_references_sensitive_exe(lnk_path: str | Path) -> bool:

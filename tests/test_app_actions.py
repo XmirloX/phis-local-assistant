@@ -318,12 +318,11 @@ class ExecuteTests(unittest.TestCase):
                         popen.assert_not_called()
                     self.assertFalse(marker.exists())
 
-            # Argomento pulito: lanciato senza shell=True.
+            # Anche gli argomenti puliti non consentono il lancio di batch.
             with mock.patch.object(app_actions.subprocess, "Popen") as popen:
-                app_actions._popen_cli(str(script), ["-n", "C:\\progetti\\demo"])
-                popen.assert_called_once()
-                self.assertFalse(popen.call_args.kwargs.get("shell", True))
-                self.assertIsInstance(popen.call_args.args[0], list)
+                with self.assertRaises(ValueError):
+                    app_actions._popen_cli(str(script), ["-n", "C:\\progetti\\demo"])
+                popen.assert_not_called()
 
     def test_popen_cli_real_bat_does_not_create_marker(self):
         import tempfile
