@@ -28,6 +28,12 @@ const state = {
   promptOverhead: 0,
   realPromptTokens: null,
   ctxDismissed: false,
+  sending: false,
+  turnId: null,
+  confirmation: null,
+  homeTab: "chat",
+  discardTurn: null,
+  settingsSnapshot: null,
 };
 
 /* ================= toast ================= */
@@ -45,7 +51,8 @@ function showToast(text, kind = "") {
 function initNav() {
   const indicator = $("navIndicator");
   const move = (btn) => {
-    indicator.style.transform = `translateY(${parseInt(btn.dataset.index, 10) * 46}px)`;
+    indicator.style.transform = `translateY(${btn.offsetTop}px)`;
+    indicator.style.height = `${btn.offsetHeight}px`;
   };
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -60,13 +67,25 @@ function initNav() {
 }
 
 function initHomeTabs() {
+  const move = btn => {
+    const indicator = $("homeIndicator");
+    indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
+    indicator.style.width = `${btn.offsetWidth}px`;
+  };
+  move(document.querySelector(".home-tab.active"));
+  window.addEventListener("resize", () => move(document.querySelector(".home-tab.active")));
   document.querySelectorAll(".home-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tab = btn.dataset.hometab;
+      move(btn);
+      state.homeTab = tab;
       document.querySelectorAll(".home-tab").forEach((b) => b.classList.toggle("active", b === btn));
       $("chatMessages").hidden = tab !== "chat";
       $("logPanel").hidden = tab !== "log";
       $("inputDock").hidden = tab !== "chat";
+      $("ctxWarn").hidden = tab !== "chat" || state.ctxPct < 85 || state.ctxDismissed;
+      $("tokenBadge").hidden = tab !== "chat";
+      $("btnChatBottom").hidden = tab !== "chat" || state.chatNearBottom;
       $("statusMetrics").style.display = tab === "chat" ? "" : "none";
     });
   });
@@ -77,10 +96,11 @@ function isNearBottom() {
   const el = $("chatMessages");
   return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
 }
-function scrollToBottom(force = false) {
+function scrollToBottom(force = false, immediate = false) {
   const el = $("chatMessages");
   if (force || state.chatNearBottom || isNearBottom()) {
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    const reduced = document.body.classList.contains("reduce-motion") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced || immediate ? "auto" : "smooth" });
     state.chatNearBottom = true;
   }
 }
@@ -100,6 +120,20 @@ function clearChat() {
   state.ctxDismissed = false;
   state.realPromptTokens = null;
   updateTokenEstimate();
+  renderEmptyChat();
+}
+
+function renderEmptyChat() {
+  const list = $("chatMessages");
+  if (list.querySelector(".msg-row, .empty-chat")) return;
+  const box = document.createElement("div"); box.className = "empty-chat";
+  const title = document.createElement("strong"); title.textContent = "Come posso aiutarti?"; box.appendChild(title);
+  ["Che ore sono?", "Spiegami la differenza tra RAM e disco", "Apri il blocco note"].forEach(text => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = text;
+    b.addEventListener("click", () => { $("chatInput").value = text; $("chatInput").focus(); resizeChatInput(); });
+    box.appendChild(b);
+  });
+  list.appendChild(box);
 }
 
 /* ---- stima token di contesto (overhead + ultimi N messaggi, ~4 char/token) ---- */
@@ -122,29 +156,30 @@ function updateTokenEstimate() {
   const limit = state.contextLimit || 4096;
   const pct = Math.min(999, Math.round((tokens / limit) * 100));
   state.ctxPct = pct;
-  badge.hidden = false;
+  badge.hidden = state.homeTab === "log";
   badge.className = "token-badge " + (pct >= 85 ? "crit" : pct >= 70 ? "warn" : "ok");
   $("tokenLabel").innerHTML =
     `${real ? "" : "~"}${tokens.toLocaleString("it-IT")} / ${limit.toLocaleString("it-IT")} <span class="token-pct">${pct}%</span>`;
   $("tokenFill").style.width = Math.min(100, pct) + "%";
   const warn = $("ctxWarn");
-  if (pct >= 85 && !state.ctxDismissed) {
+  if (pct >= 85 && !state.ctxDismissed && state.homeTab !== "log") {
     warn.hidden = false;
     $("ctxWarnPct").textContent = pct;
-  } else if (pct < 85) {
+  } else {
     warn.hidden = true;
-    state.ctxDismissed = false;
+    if (pct < 85) state.ctxDismissed = false;
   }
 }
 
 function addMsg(role, text) {
+  const empty = document.querySelector(".empty-chat"); if (empty) empty.remove();
   removeTyping();
   const list = $("chatMessages");
   const row = document.createElement("div");
   row.className = `msg-row ${role}`;
   const meta = document.createElement("div");
   meta.className = "msg-meta";
-  meta.textContent = `${role === "user" ? "TU" : "PHIS"} • ${getTimeNow()}`;
+  meta.textContent = `${role === "user" ? "TU" : role === "system" ? "SISTEMA" : "PHIS"} • ${getTimeNow()}`;
   const bubble = document.createElement("div");
   bubble.className = "msg-bubble";
   bubble.textContent = text;
@@ -152,7 +187,27 @@ function addMsg(role, text) {
   row.appendChild(bubble);
   list.appendChild(row);
   if (role === "assistant") state.streamBubble = bubble;
+  if (role === "assistant" && text) formatAnswer(bubble, text);
   return row;
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const field = document.createElement("textarea"); field.value = text;
+      field.style.position = "fixed"; field.style.opacity = "0"; document.body.appendChild(field);
+      field.select(); const ok = document.execCommand("copy"); field.remove();
+      if (!ok) throw new Error("Copia non disponibile");
+    }
+    showToast("Testo copiato");
+  } catch (_) { showToast("Copia non riuscita", "err"); }
+}
+function formatAnswer(bubble, text) {
+  window.PhisFormat.render(bubble, text, copyText);
+  const btn = document.createElement("button"); btn.type = "button";
+  btn.className = "copy-answer"; btn.textContent = "Copia risposta";
+  btn.addEventListener("click", () => copyText(text)); bubble.appendChild(btn);
 }
 
 function showTyping() {
@@ -177,17 +232,22 @@ function chatDelta(delta) {
     addMsg("assistant", "");
     state.streamOpen = true;
   }
-  state.streamBubble.textContent += delta;
-  maybeScroll("assistant");
-  updateTokenEstimate();
+  state.streamBubble.classList.add("streaming");
+  state.streamBubble.appendChild(document.createTextNode(delta));
+  if (state.chatNearBottom) scrollToBottom(false, true);
+  if (!tokenFrame) tokenFrame = requestAnimationFrame(() => { tokenFrame = 0; updateTokenEstimate(); });
 }
+let tokenFrame = 0;
 function chatReset() {
   clearChat();
 }
 function chatMessage(role, text) {
   removeTyping();
   if (role === "assistant" && state.streamOpen) {
-    if (state.streamBubble) state.streamBubble.textContent = text;
+    if (state.streamBubble) {
+      state.streamBubble.classList.remove("streaming");
+      formatAnswer(state.streamBubble, text);
+    }
     state.streamOpen = false;
     state.streamBubble = null;
   } else {
@@ -200,18 +260,21 @@ function chatMessage(role, text) {
 function appendLog(text) {
   const el = $("logPanel");
   if (!el) return;
-  el.textContent += text;
-  if (el.textContent.length > 400000) el.textContent = el.textContent.slice(-300000);
+  el.appendChild(document.createTextNode(text));
+  logChars += text.length;
+  if (logChars > 400000) { el.textContent = el.textContent.slice(-300000); logChars = el.textContent.length; }
   if (state.logNearBottom) el.scrollTop = el.scrollHeight;
 }
+let logChars = 0;
 
 /* ================= stato / UI ================= */
 const ORB_COLORS = new Set(["green", "blue", "amber", "red", "accent", "muted"]);
-function setStatus(title, detail, color) {
+function setStatus(title, detail, color, key = "") {
   $("statusTitle").textContent = title;
   $("statusSubtitle").textContent = detail;
   const orb = $("statusOrb");
   orb.className = "status-orb" + (ORB_COLORS.has(color) && color !== "muted" ? " " + color : "");
+  if (["ready", "voice", "processing", "executing", "speaking", "confirmation"].includes(key)) orb.classList.add("orb-" + key);
   state.lastColor = color || "muted";
 }
 function setRunning(running) {
@@ -244,6 +307,14 @@ function setFooter(f) {
   if (m.tts !== "—") mt.push(`Piper ${m.tts}s`);
   if (m.turn !== "—") mt.push(`turno ${m.turn}s`);
   $("statusMetrics").textContent = mt.length ? "ULTIMI TEMPI • " + mt.join(" | ") : "ULTIMI TEMPI";
+  if (f.whisper) $("infoWhisper").textContent = f.whisper;
+  if (f.piper) $("infoPiper").textContent = f.piper;
+}
+function setOllamaStatus(online, installed) {
+  const el = $("infoStatus");
+  el.textContent = online === null || online === undefined ? "Da verificare"
+    : !online ? "Non raggiungibile" : installed === false ? "Online · modello non trovato" : "Online";
+  el.style.color = online ? (installed === false ? "var(--warn)" : "var(--success)") : "var(--text-muted)";
 }
 function followupMinutes() {
   const s = state.settings.followup_seconds;
@@ -289,10 +360,13 @@ function onScreenAnalysis(ev) {
 }
 
 function onEvent(ev) {
+  if (state.discardTurn && (ev.type === "chat_delta" || ev.type === "stream_reset" ||
+      (ev.type === "chat" && ev.role === "assistant"))) return;
   switch (ev.type) {
     case "log": appendLog(ev.text); break;
-    case "log_clear": { const p = $("logPanel"); if (p) p.textContent = ""; break; }
+    case "log_clear": { const p = $("logPanel"); if (p) p.textContent = ""; logChars = 0; break; }
     case "screen_context":
+      if (ev.busy) break;
       $("btnScreen").classList.remove("busy");
       state.screenInfo = ev.ok ? ev : null;
       if (ev.ok) {
@@ -307,9 +381,13 @@ function onEvent(ev) {
     case "hotkey_status":
       setHotkeyBadge(ev);
       break;
+    case "screen_share": $("btnScreen").classList.toggle("captured", !!ev.active); break;
+    case "turn": setTurn(ev); break;
+    case "confirmation": showConfirmation(ev); break;
     case "chat": chatMessage(ev.role, ev.text); break;
     case "chat_delta": chatDelta(ev.text); break;
     case "chat_reset": chatReset(); break;
+    case "stream_reset": resetStreamBubble(); break;
     case "tokens":
       if (typeof ev.prompt === "number") {
         state.realPromptTokens = ev.prompt;
@@ -317,7 +395,7 @@ function onEvent(ev) {
       }
       break;
     case "status":
-      setStatus(ev.title, ev.detail, ev.color || "muted");
+      setStatus(ev.title, ev.detail, ev.color || "muted", ev.key);
       if (ev.key === "processing" || ev.key === "executing") showTyping();
       if (["error", "stopped", "ready", "chat", "chat_done"].includes(ev.key)) removeTyping();
       break;
@@ -329,7 +407,14 @@ function onEvent(ev) {
       setSidebarMic(state.micEnabled, false);
       break;
     case "models": fillModels(ev.names || [], ev.selected || ""); break;
-    case "model_saved": if (ev.model) selectModel(ev.model, true); break;
+    case "models_status": setOllamaStatus(ev.online, ev.selected_installed); break;
+    case "model_saved":
+      if (ev.model) {
+        selectModel(ev.model, true);
+        if (state.settingsSnapshot) state.settingsSnapshot.ollama_model = ev.model;
+        markSettingsDirty();
+      }
+      break;
     case "audio_devices": fillDevices(ev.labels || [], ev.keys || {}, ev.saved_key || "default", ev.error || ""); break;
     case "device_fallback": setDeviceLabel("Predefinito Windows · fallback", true); break;
     case "mic_test": onMicTest(ev); break;
@@ -338,6 +423,44 @@ function onEvent(ev) {
   }
 }
 window.Phis = { onEvent };
+
+function resetStreamBubble() {
+  if (state.streamOpen && state.streamBubble) state.streamBubble.closest(".msg-row").remove();
+  state.streamOpen = false; state.streamBubble = null; removeTyping();
+}
+function setTurn(ev) {
+  const btn = $("btnSendChat");
+  if (ev.state === "start") state.turnId = ev.id;
+  else if (ev.id === state.turnId) {
+    if (ev.cancelled && state.streamOpen && state.streamBubble) {
+      const text = state.streamBubble.textContent;
+      state.streamBubble.classList.remove("streaming"); formatAnswer(state.streamBubble, text);
+      state.streamOpen = false; state.streamBubble = null;
+    }
+    state.turnId = null; removeTyping();
+    if (state.discardTurn === ev.id) state.discardTurn = null;
+    showConfirmation({ state: "closed" });
+  }
+  btn.textContent = state.turnId ? "Stop risposta" : "Invia";
+  btn.type = state.turnId ? "button" : "submit";
+}
+function showConfirmation(ev) {
+  if (ev.state === "closed" && ev.id && state.confirmation && ev.id !== state.confirmation.id) return;
+  state.confirmation = ev.state === "open" ? ev : null;
+  $("confirmationPanel").hidden = !state.confirmation;
+  if (state.confirmation) $("confirmationText").textContent =
+    `${ev.level === 3 ? `Conferma critica ${ev.step}/2 · ` : "Conferma azione · "}${ev.preview}`;
+}
+async function replyConfirmation(approved) {
+  if (!state.confirmation) return;
+  const id = state.confirmation.id;
+  try {
+    if (await state.api.confirm_action(id, approved)) {
+      if (state.confirmation && state.confirmation.id === id) showConfirmation({ state: "closed" });
+    }
+    else showToast("Conferma scaduta o non inviata", "warn");
+  } catch (_) { showToast("Conferma non inviata", "err"); }
+}
 
 /* ================= modello Ollama ================= */
 const modelCanvas = document.createElement("canvas");
@@ -376,6 +499,8 @@ function selectModel(model, silent) {
 
 /* ================= dispositivi audio ================= */
 function fillDevices(labels, keys, savedKey, error) {
+  const previousKey = state.deviceKeys[selectedDeviceLabel()] || "default";
+  const deviceEdited = state.settingsSnapshot && previousKey !== state.settingsSnapshot.audio_device;
   state.deviceLabels = labels.slice();
   state.deviceKeys = { ...keys };
   state.savedDeviceKey = savedKey;
@@ -399,6 +524,11 @@ function fillDevices(labels, keys, savedKey, error) {
     selected = missing;
   }
   sel.value = selected;
+  if (deviceEdited) {
+    const entry = Object.entries(state.deviceKeys).find(([, key]) => key === previousKey);
+    if (entry) sel.value = entry[0];
+  } else if (state.settingsSnapshot) state.settingsSnapshot.audio_device = savedKey || "default";
+  markSettingsDirty();
   if (error) setAudioStatus(error, "warn");
   syncDeviceLabel();
 }
@@ -461,6 +591,11 @@ function onCalibration(ev) {
       setAudioStatus(`Calibrazione salvata · guadagno ${Number(ev.gain).toFixed(2)}× · soglia VAD ${Number(ev.vad_threshold).toFixed(2)}.`, "ok");
       $("gainSlider").value = ev.gain;
       $("vadSlider").value = ev.vad_threshold;
+      if (state.settingsSnapshot) {
+        state.settingsSnapshot.input_gain = Number(ev.gain);
+        state.settingsSnapshot.vad_threshold = Number(ev.vad_threshold);
+      }
+      markSettingsDirty();
       updateSliderLabels();
       state.api.list_audio_devices();
       break;
@@ -533,9 +668,11 @@ function populateSettings(s) {
   }
   $("infoSavedModel").textContent = s.ollama_model || "predefinito";
   updateTokenEstimate();
+  state.settingsSnapshot = collectSettings();
+  markSettingsDirty();
 }
-async function saveSettings() {
-  const payload = {
+function collectSettings() {
+  return {
     response_mode: $("setMode").value,
     followup_seconds: $("setFollowup").value,
     ollama_keep_alive: $("setKeepalive").value,
@@ -549,7 +686,15 @@ async function saveSettings() {
     close_to_tray: $("setTray").checked,
     screen_mode: $("setScreenMode").value,
   };
-  const res = await state.api.save_settings(payload);
+}
+function markSettingsDirty() {
+  if (!state.settingsSnapshot) return;
+  $("settingsDirty").hidden = JSON.stringify(collectSettings()) === JSON.stringify(state.settingsSnapshot);
+}
+async function saveSettings() {
+  let res;
+  try { res = await state.api.save_settings(collectSettings()); }
+  catch (error) { res = { ok: false, error: String(error) }; }
   if (res && res.ok) {
     state.settings = res.settings || state.settings;
     state.savedDeviceKey = state.settings.audio_device;
@@ -577,9 +722,10 @@ function openScreenModal() {
     `Sorgente: ${src}  ·  ${String(info.text || "").length.toLocaleString("it-IT")} caratteri` +
     (info.self_window ? "  ·  ATTENZIONE: possibile finestra Phis" : "");
   $("screenModalText").textContent = info.text || "(nessun testo)";
-  $("screenModal").hidden = false;
+  $("screenModal").showModal();
+  $("screenModalClose").focus();
 }
-function closeScreenModal() { $("screenModal").hidden = true; }
+function closeScreenModal() { $("screenModal").close(); $("screenChip").focus(); }
 function bindScreenChip() {
   $("btnScreen").addEventListener("click", () => {
     const btn = $("btnScreen");
@@ -589,6 +735,9 @@ function bindScreenChip() {
   $("screenChip").addEventListener("click", (e) => {
     if (e.target.closest("#screenChipClose")) return;
     openScreenModal();
+  });
+  $("screenChip").addEventListener("keydown", e => {
+    if (e.target === $("screenChip") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openScreenModal(); }
   });
   $("screenChipClose").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -601,7 +750,7 @@ function bindScreenChip() {
     if (e.target === $("screenModal")) closeScreenModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("screenModal").hidden) closeScreenModal();
+    if (e.key === "Escape" && $("screenModal").open) closeScreenModal();
   });
 }
 
@@ -630,13 +779,14 @@ const MEM_CATEGORY_LABELS = {
   persona: "persona", correzione: "correzione", vocabolario: "vocabolario",
 };
 async function loadMemory() {
+  void loadTuning();
   const list = $("memList");
   if (!list || !state.api) return;
   list.innerHTML = '<div class="mem-empty">Carico…</div>';
-  const res = await state.api.get_memory();
+  let res;
+  try { res = await state.api.get_memory(); } catch (error) { res = { ok: false, error: String(error) }; }
   if (!res || !res.ok) {
-    list.innerHTML = '<div class="mem-empty">Memoria non leggibile' +
-      (res && res.error ? ": " + res.error : "") + "</div>";
+    list.textContent = "Memoria non leggibile" + (res && res.error ? ": " + res.error : "");
     return;
   }
   $("memFrozen").checked = !!res.frozen;
@@ -677,16 +827,21 @@ async function loadMemory() {
     del.className = "btn-secondary btn-small mem-del";
     del.type = "button";
     del.textContent = "Elimina";
-    del.addEventListener("click", async () => {
-      del.disabled = true;
-      const out = await state.api.memory_delete(f.id);
-      if (out && out.ok) {
-        showToast("Fatto rimosso (resta nello storico modifiche)", "");
-        loadMemory();
-      } else {
-        del.disabled = false;
-        showToast("Eliminazione non riuscita", "err");
-      }
+    del.addEventListener("click", () => {
+      del.hidden = true;
+      const confirm = document.createElement("div"); confirm.className = "mem-confirm";
+      const label = document.createElement("span"); label.textContent = "Rimuovere questo fatto?";
+      const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "Rimuovi";
+      const no = document.createElement("button"); no.type = "button"; no.textContent = "Annulla";
+      no.addEventListener("click", () => { confirm.remove(); del.hidden = false; del.focus(); });
+      yes.addEventListener("click", async () => {
+        yes.disabled = no.disabled = true;
+        let out;
+        try { out = await state.api.memory_delete(f.id); } catch (_) { out = null; }
+        if (out && out.ok) { showToast("Fatto rimosso (resta nello storico modifiche)"); loadMemory(); }
+        else { yes.disabled = no.disabled = false; showToast("Eliminazione non riuscita", "err"); }
+      });
+      confirm.append(label, yes, no); item.appendChild(confirm); no.focus();
     });
     item.appendChild(head);
     item.appendChild(text);
@@ -694,7 +849,6 @@ async function loadMemory() {
     item.appendChild(del);
     list.appendChild(item);
   });
-  loadTuning();
 }
 
 /* ================= tuning controllato ================= */
@@ -710,7 +864,8 @@ async function loadTuning() {
   const paramsEl = $("tuneParams");
   const histEl = $("tuneHistory");
   if (!paramsEl || !state.api) return;
-  const res = await state.api.get_tuning();
+  let res;
+  try { res = await state.api.get_tuning(); } catch (error) { res = { ok: false, error: String(error) }; }
   if (!res || !res.ok) {
     $("tuneStatus").textContent = "Tuning non disponibile" +
       (res && res.error ? ": " + res.error : "");
@@ -718,6 +873,9 @@ async function loadTuning() {
   }
   $("tuneFrozen").checked = !!res.frozen;
   const exp = res.experiment;
+  const progress = $("tuneProgress");
+  progress.hidden = !exp;
+  if (exp) { progress.max = res.min_interactions || 30; progress.value = exp.collected || 0; }
   $("tuneStatus").textContent = exp
     ? `Esperimento: ${exp.param} ${exp.old_value} → ${exp.new_value} · ${exp.collected}/${res.min_interactions || 30} interazioni`
     : (res.last_decision
@@ -745,7 +903,7 @@ async function loadTuning() {
   histEl.innerHTML = "";
   (res.history || []).slice(-8).reverse().forEach((h) => {
     const line = document.createElement("div");
-    line.className = "tune-hist-line";
+    line.className = "tune-hist-line" + (h.event === "decision" ? (h.decision === "accept" ? " accepted" : " rollback") : "");
     const when = (h.ts || "").slice(5, 16).replace("T", " ");
     let text;
     if (h.event === "experiment_start") {
@@ -770,11 +928,20 @@ async function loadTuning() {
 async function sendChat() {
   const input = $("chatInput");
   const text = input.value.trim();
-  if (!text) return;
-  input.value = "";
+  if (!text || state.sending) return;
+  state.sending = true;
   const attach = state.screenAttached;
-  setScreenChip(false);
-  await state.api.send_chat(text, attach);
+  try {
+    const ok = await state.api.send_chat(text, attach);
+    if (ok) {
+      if (input.value.trim() === text) { input.value = ""; resizeChatInput(); }
+    } else showToast("Messaggio non inviato. Puoi riprovare.", "err");
+  } catch (_) { showToast("Messaggio non inviato. Puoi riprovare.", "err"); }
+  finally { state.sending = false; }
+}
+function resizeChatInput() {
+  const input = $("chatInput"); input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 140) + "px";
 }
 
 /* ================= init ================= */
@@ -787,6 +954,12 @@ async function init() {
 
   $("chatMessages").addEventListener("scroll", () => {
     state.chatNearBottom = isNearBottom();
+    $("btnChatBottom").hidden = state.chatNearBottom || state.homeTab === "log";
+  });
+  $("btnChatBottom").addEventListener("click", () => { scrollToBottom(true); $("btnChatBottom").hidden = true; });
+  $("chatInput").addEventListener("input", resizeChatInput);
+  $("chatInput").addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
   });
   $("logPanel").addEventListener("scroll", () => {
     const el = $("logPanel");
@@ -805,9 +978,20 @@ async function init() {
   state.owner = st.owner || "";
   state.ownerName = st.owner_name || "";
   state.ownerOk = !!st.owner_ok;
+  setOllamaStatus(st.ollama_online);
+  if (st.engines) {
+    $("infoWhisper").textContent = st.engines.whisper;
+    $("infoPiper").textContent = st.engines.piper;
+  }
   state.contextLimit = st.context || 4096;
   state.promptOverhead = st.prompt_overhead || 0;
   state.model = String((st.settings || {}).ollama_model || "").trim();
+  if (st.hotkey_status) setHotkeyBadge(st.hotkey_status);
+  if (st.turn_id) setTurn({ state: "start", id: st.turn_id });
+  if (st.confirmation) showConfirmation(st.confirmation);
+  if (st.screen_context) {
+    state.screenInfo = st.screen_context; setScreenChip(true, st.screen_context.label);
+  }
   const savedModel = state.model;
   $("micSwitch").checked = state.micEnabled;
   setRunning(state.running);
@@ -817,7 +1001,7 @@ async function init() {
   else if (state.model) selectModel(state.model, true);
   $("infoRoot").textContent = st.root || "";
   $("infoUser").textContent = st.owner || "non rilevato";
-  addMsg("system", "La conversazione inizierà qui. Scrivi un messaggio o premi «Avvia ascolto».");
+  renderEmptyChat();
   scrollToBottom(true);
   updateTokenEstimate();
   state.api.refresh_ollama_models();
@@ -830,6 +1014,14 @@ function bindUi() {
     else state.api.start();
   });
   $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+  $("btnSendChat").addEventListener("click", async (e) => {
+    if (!state.turnId) return;
+    e.preventDefault();
+    try { if (!await state.api.cancel_turn(state.turnId)) showToast("Turno già terminato", "warn"); }
+    catch (_) { showToast("Arresto non riuscito", "err"); }
+  });
+  $("confirmAction").addEventListener("click", () => replyConfirmation(true));
+  $("cancelAction").addEventListener("click", () => replyConfirmation(false));
   $("micSwitch").addEventListener("change", (e) => {
     state.micEnabled = e.target.checked;
     state.api.set_mic_enabled(state.micEnabled);
@@ -871,7 +1063,15 @@ function bindUi() {
     state.api.calibrate_reset();
   });
   $("btnSave").addEventListener("click", saveSettings);
-  $("btnNewChat").addEventListener("click", () => state.api.new_chat());
+  $("btnRetryModels").addEventListener("click", () => state.api.refresh_ollama_models());
+  $("page-settings").addEventListener("input", markSettingsDirty);
+  $("page-settings").addEventListener("change", () => {
+    document.body.classList.toggle("reduce-motion", $("setMotion").checked);
+    markSettingsDirty();
+  });
+  $("btnNewChat").addEventListener("click", () => {
+    state.discardTurn = state.turnId; state.api.new_chat();
+  });
   $("btnCtxWarnClose").addEventListener("click", () => {
     state.ctxDismissed = true;
     $("ctxWarn").hidden = true;

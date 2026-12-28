@@ -96,22 +96,29 @@
       </header>
 
       <div class="home-tabs">
+        <span class="home-indicator" id="homeIndicator" aria-hidden="true"></span>
         <button class="home-tab active" data-hometab="chat">Conversazione</button>
         <button class="home-tab" data-hometab="log">Registro tecnico</button>
+        <button class="ctx-warn-btn" id="btnNewChat" type="button">Nuova chat</button>
         <label class="mic-switch"><span>Microfono</span><input type="checkbox" id="micSwitch" checked><i></i></label>
       </div>
 
-      <div class="chat-messages" id="chatMessages"></div>
+      <div class="chat-messages" id="chatMessages" aria-label="Conversazione"></div>
+      <button class="chat-bottom" id="btnChatBottom" type="button" hidden>Torna in fondo ↓</button>
+      <div class="confirmation-panel" id="confirmationPanel" role="alert" hidden>
+        <p id="confirmationText"></p>
+        <button type="button" id="confirmAction">Conferma</button>
+        <button type="button" id="cancelAction">Annulla</button>
+      </div>
       <pre class="log-view" id="logPanel" hidden></pre>
 
       <div class="ctx-warn" id="ctxWarn" hidden>
         <span class="ctx-warn-text">Contesto quasi pieno (<span id="ctxWarnPct">0</span>%): Phis potrebbe dimenticare i primi messaggi.</span>
-        <button class="ctx-warn-btn" id="btnNewChat" type="button">Nuova chat</button>
         <button class="ctx-warn-close" id="btnCtxWarnClose" type="button" title="Chiudi">×</button>
       </div>
 
       <div class="input-dock" id="inputDock">
-        <div class="screen-chip" id="screenChip" hidden>
+        <div class="screen-chip" id="screenChip" tabindex="0" role="button" hidden>
           <span class="share-dot"></span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -125,14 +132,14 @@
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
             </svg>
           </button>
-          <input type="text" class="chat-input" id="chatInput" placeholder="Scrivi un messaggio per Phis..." maxlength="500" autocomplete="off" />
+          <textarea class="chat-input" id="chatInput" placeholder="Scrivi un messaggio per Phis..." maxlength="500" rows="1"></textarea>
           <div class="model-pill-wrapper">
             <select class="model-pill-select" id="homeModelSelect" title="Modello Ollama attivo"></select>
             <svg class="model-pill-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"/>
             </svg>
           </div>
-          <button type="submit" class="send-btn">Invia</button>
+          <button type="submit" class="send-btn" id="btnSendChat">Invia</button>
         </form>
       </div>
 
@@ -288,7 +295,7 @@
               <small>Disattiva le micro-animazioni della finestra</small>
             </div>
             <div class="form-control">
-              <label class="switch"><input type="checkbox" id="setMotion"><i></i></label>
+              <label class="switch"><input type="checkbox" id="setMotion" aria-label="Riduci animazioni"><i></i></label>
             </div>
           </div>
 
@@ -344,6 +351,7 @@
         <div class="actions-row">
           <button class="btn-primary" id="btnSave">Salva impostazioni</button>
           <button class="btn-secondary" id="btnFolder">Apri cartella Phis</button>
+          <span class="settings-dirty" id="settingsDirty" role="status" hidden>Modifiche non salvate</span>
         </div>
         <p class="page-note">Se sposti la cartella, fai doppio clic su “Ripara dopo spostamento.vbs”: aggiorna l'ambiente e il collegamento Desktop mantenendo impostazioni e modelli.</p>
       </div>
@@ -369,19 +377,22 @@
             <div class="info-box"><div class="info-box-label">Frontend</div><div class="info-box-val">pywebview + WebView2</div></div>
             <div class="info-box"><div class="info-box-label">Backend</div><div class="info-box-val">Python (main.py isolato)</div></div>
             <div class="info-box"><div class="info-box-label">Motore LLM</div><div class="info-box-val" id="infoModel">—</div></div>
-            <div class="info-box"><div class="info-box-label">Stato sistema</div><div class="info-box-val" id="infoStatus" style="color: var(--success);">Locale • Operativo</div></div>
+            <div class="info-box"><div class="info-box-label">Connessione Ollama</div><div class="info-box-val" id="infoStatus">Da verificare</div></div>
+            <div class="info-box"><div class="info-box-label">Whisper</div><div class="info-box-val" id="infoWhisper">In attesa</div></div>
+            <div class="info-box"><div class="info-box-label">Piper</div><div class="info-box-val" id="infoPiper">In attesa</div></div>
           </div>
+          <button class="btn-secondary btn-small" id="btnRetryModels" type="button">Verifica Ollama</button>
         </div>
 
-        <div class="card">
-          <div class="card-title">Dettagli progetto</div>
+        <details class="card info-details">
+          <summary>Dettagli tecnici del progetto</summary>
           <div class="info-grid">
             <div class="info-box"><div class="info-box-label">Cartella progetto</div><div class="info-box-val" id="infoRoot" style="font-size:12px;word-break:break-all;">—</div></div>
             <div class="info-box"><div class="info-box-label">Account Windows</div><div class="info-box-val" id="infoUser">—</div></div>
             <div class="info-box"><div class="info-box-label">Riconoscimento vocale</div><div class="info-box-val">Whisper · CPU int8</div></div>
             <div class="info-box"><div class="info-box-label">Modello salvato</div><div class="info-box-val" id="infoSavedModel">—</div></div>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
@@ -436,6 +447,7 @@
             </div>
           </div>
           <div class="tune-params" id="tuneParams"></div>
+          <progress class="tune-progress" id="tuneProgress" max="30" value="0" aria-label="Avanzamento esperimento" hidden></progress>
           <div class="tune-history" id="tuneHistory"></div>
         </div>
       </div>
@@ -446,16 +458,15 @@
 <div class="toast" id="toast"></div>
 
 <!-- Anteprima contesto schermo -->
-<div class="modal-overlay" id="screenModal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true">
+<dialog class="modal-card" id="screenModal" aria-labelledby="screenModalTitle">
     <div class="modal-head">
-      <span class="modal-title">Contesto schermo allegato</span>
+      <span class="modal-title" id="screenModalTitle">Contesto schermo allegato</span>
       <button class="modal-close" id="screenModalClose" type="button" title="Chiudi">×</button>
     </div>
     <div class="modal-meta" id="screenModalMeta"></div>
     <pre class="modal-text" id="screenModalText"></pre>
-  </div>
-</div>
+</dialog>
+<script src="format.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

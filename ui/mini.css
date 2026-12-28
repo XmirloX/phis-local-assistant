@@ -162,3 +162,13 @@ body { display: flex; flex-direction: column; }
   border-radius: 0 0 3px 0;
 }
 .grip:hover { opacity: .9; }
+[hidden] { display: none !important; }
+button:focus-visible, input:focus-visible { outline: 2px solid #a78bfa; outline-offset: 2px; }
+.dot.streaming { border-color: #a78bfa; }
+.card-btn { color: #aebbd0; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0s !important; }
+}
+body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
+  animation: none !important; transition-duration: 0s !important;
+}

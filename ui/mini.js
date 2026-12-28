@@ -4,7 +4,8 @@
   var BAR_H = 58, PAD = 0, GAP = 0, MIN_W = 380, MIN_H = BAR_H;
   var MAX_CARD_H = 170;
 
-  var state = { running: false, screenAttached: false, screenInfo: null, previewOpen: false, streamText: "", cardOpen: false, thinking: false };
+  var state = { running: false, screenAttached: false, screenInfo: null, previewOpen: false, streamText: "", cardOpen: false, turnId: null, confirmation: null, sending: false };
+  var preferredHeight = window.innerHeight > BAR_H ? window.innerHeight : 0;
   var card = document.getElementById("card");
   var cardBody = document.getElementById("cardBody");
   var cardMeta = document.getElementById("cardMeta");
@@ -20,20 +21,22 @@
     if (state.cardOpen) {
       var ch = Math.min(cardBody.scrollHeight + 34, MAX_CARD_H + 34); // body + actions
       h += GAP + Math.max(48, ch);
+      if (preferredHeight) h = Math.max(h, preferredHeight);
     }
     return Math.round(h);
   }
   var resizeTimer = null;
   function fitWindow() {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () {
+    resizeTimer = setTimeout(function () { requestAnimationFrame(function () {
       try { api().mini_resize(null, desiredHeight()); } catch (e) {}
-    }, 30);
+    }); }, 30);
   }
 
   function setCard(open) {
     state.cardOpen = open;
     card.hidden = !open;
+    document.getElementById("btnRemoveScreen").hidden = !state.previewOpen;
     fitWindow();
   }
 
@@ -70,24 +73,25 @@
     state.cardOpen = false;
     state.previewOpen = false;
     state.streamText = "";
-    state.thinking = false;
+    state.confirmation = null;
     cardMeta.hidden = true;
     card.hidden = true;
     fitWindow();
   }
 
   /* ---------- invio ---------- */
-  function send() {
+  async function send() {
     var text = input.value.trim();
-    if (!text) return;
-    input.value = "";
+    if (!text || state.sending) return;
+    state.sending = true;
     var attach = state.screenAttached;
-    state.screenAttached = false;
-    state.streamText = "";
-    state.previewOpen = false;
-    cardMeta.hidden = true;
-    showThinking();
-    try { api().send_chat(text, attach); } catch (e) {}
+    try {
+      if (await api().send_chat(text, attach)) {
+        if (input.value.trim() === text) input.value = "";
+        state.streamText = ""; state.previewOpen = false; cardMeta.hidden = true; showThinking();
+      } else { cardBody.textContent = "Invio non riuscito. Riprova."; setCard(true); }
+    } catch (e) { cardBody.textContent = "Invio non riuscito. Riprova."; setCard(true); }
+    finally { state.sending = false; }
   }
   document.getElementById("btnSend").addEventListener("click", send);
   input.addEventListener("keydown", function (e) {
@@ -140,12 +144,59 @@
     document.addEventListener("mouseup", function () {
       if (!dragging) return;
       dragging = false;
+      preferredHeight = state.cardOpen ? Math.round(window.innerHeight) : 0;
       try { api().mini_save_geometry(Math.round(window.innerWidth), Math.round(window.innerHeight)); } catch (err) {}
     });
   })();
 
   /* ---------- eventi backend ---------- */
-  var ORB = { green: 1, blue: 1, accent: 1, amber: 1, red: 1 };
+  function syncRunning(running) {
+    state.running = !!running;
+    var btn = document.getElementById("btnMic");
+    btn.classList.toggle("listening", state.running);
+    btn.setAttribute("aria-pressed", String(state.running));
+    btn.title = state.running ? "Ferma ascolto" : "Avvia ascolto";
+  }
+  function showConfirm(ev) {
+    if (ev.state === "closed" && ev.id && state.confirmation && ev.id !== state.confirmation.id) return;
+    state.confirmation = ev.state === "open" ? ev : null;
+    var yes = document.getElementById("miniConfirm"), no = document.getElementById("miniReject");
+    yes.hidden = no.hidden = !state.confirmation;
+    if (state.confirmation) { cardBody.textContent = ev.preview; cardMeta.hidden = true; setCard(true); }
+  }
+  [true, false].forEach(function (approved) {
+    document.getElementById(approved ? "miniConfirm" : "miniReject").addEventListener("click", async function () {
+      if (!state.confirmation) return;
+      var id = state.confirmation.id;
+      try { if (await api().confirm_action(id, approved) && state.confirmation && state.confirmation.id === id) showConfirm({ state: "closed" }); }
+      catch (e) {}
+    });
+  });
+  document.getElementById("btnRemoveScreen").addEventListener("click", function () { try { api().clear_screen_context(); } catch (e) {} });
+  document.getElementById("btnMiniStop").addEventListener("click", async function () {
+    try { if (state.turnId) await api().cancel_turn(state.turnId); } catch (e) {}
+  });
+  function setTurn(ev) {
+    if (ev.state === "start") state.turnId = ev.id;
+    else if (state.turnId === ev.id) {
+      state.turnId = null;
+      dot.classList.remove("streaming");
+    }
+    document.getElementById("btnMiniStop").hidden = !state.turnId;
+  }
+  window.addEventListener("pywebviewready", async function () {
+    try {
+      var st = await api().get_state(); syncRunning(st.running);
+      if (st.settings) document.body.classList.toggle("reduce-motion", !!st.settings.reduce_motion);
+      if (st.turn_id) setTurn({ state: "start", id: st.turn_id });
+      if (st.screen_context) {
+        state.screenAttached = true; state.screenInfo = st.screen_context;
+        btnScreen.classList.add("captured");
+      }
+      document.getElementById("shareBadge").hidden = !st.screen_share;
+      if (st.confirmation) showConfirm(st.confirmation);
+    } catch (e) {}
+  });
   window.__miniDispatch = function (ev) {
     switch (ev.type) {
       case "status":
@@ -154,9 +205,13 @@
         if ((ev.key === "processing" || ev.key === "executing") && state.cardOpen) showThinking();
         break;
       case "process":
-        state.running = !!ev.running;
+        syncRunning(ev.running);
         break;
+      case "confirmation": showConfirm(ev); break;
+      case "turn": setTurn(ev); break;
+      case "stream_reset": state.streamText = ""; break;
       case "chat_delta":
+        dot.classList.add("streaming");
         state.streamText += ev.text || "";
         if (state.cardOpen) { cardBody.className = "card-body"; cardBody.textContent = state.streamText; cardBody.scrollTop = cardBody.scrollHeight; }
         break;
@@ -170,6 +225,7 @@
         hideCard(); state.screenAttached = false;
         break;
       case "screen_context":
+        if (ev.busy) break;
         btnScreen.classList.remove("busy");
         if (ev.ok) {
           state.screenAttached = true;
