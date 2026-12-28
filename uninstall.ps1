@@ -25,6 +25,14 @@ $ManagedNames = @()
 if (Test-Path -LiteralPath $ManagedModelPath) { $ManagedNames += (Get-Content -LiteralPath $ManagedModelPath -Raw).Trim() }
 if (Test-Path -LiteralPath $ManagedModelsPath) { $ManagedNames += Get-Content -LiteralPath $ManagedModelsPath | Where-Object { $_.Trim() } }
 $ManagedNames = @($ManagedNames | Where-Object { $_ } | Sort-Object -Unique)
+function Test-PhisManagedName([string]$Name) {
+    return $Name -in @('phis-uncensored', 'phis-uncensored:latest')
+}
+foreach ($ManagedName in $ManagedNames) {
+    if (-not (Test-PhisManagedName $ManagedName)) {
+        throw "Tag non riconosciuto nei marker: $ManagedName. Nessun modello è stato rimosso."
+    }
+}
 foreach ($ManagedName in $ManagedNames) {
     if (Test-OllamaModel $ManagedName) {
         & ollama rm $ManagedName 2>&1 | Out-Host
@@ -32,13 +40,7 @@ foreach ($ManagedName in $ManagedNames) {
     }
 }
 if (Test-Path -LiteralPath $TemporaryBasesPath) {
-    foreach ($BaseName in (Get-Content -LiteralPath $TemporaryBasesPath | Where-Object { $_.Trim() })) {
-        if (Test-OllamaModel $BaseName) {
-            & ollama rm $BaseName 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Rimozione del modello base temporaneo $BaseName fallita. La cartella non è stata modificata." }
-        }
-    }
-    Remove-Item -LiteralPath $TemporaryBasesPath -Force
+    Write-Warning 'I tag base temporanei non vengono rimossi automaticamente. Controlla il marker prima della rimozione manuale.'
 }
 Remove-Item -LiteralPath $ManagedModelPath, $ManagedModelsPath -Force -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath $ShortcutMarkerPath) {
