@@ -32,6 +32,7 @@ _DEFAULT_USER_SETTINGS = {
     # this in Settings if their speech contains longer pauses.
     "vad_silence_seconds": 0.40,
     "ollama_keep_alive": "5m",
+    "ollama_num_ctx": 8192,
     "ollama_model": "",
     "reduce_motion": False,
     "close_to_tray": True,
@@ -95,6 +96,9 @@ def _validated_settings(raw: object) -> dict[str, object]:
     keep_alive = raw.get("ollama_keep_alive")
     if isinstance(keep_alive, str) and keep_alive in {"0", "5m", "15m"}:
         settings["ollama_keep_alive"] = keep_alive
+    context = raw.get("ollama_num_ctx")
+    if type(context) is int and context in {4096, 8192}:
+        settings["ollama_num_ctx"] = context
     ollama_model = raw.get("ollama_model")
     if isinstance(ollama_model, str) and len(ollama_model.strip()) <= 128:
         settings["ollama_model"] = ollama_model.strip()
@@ -167,13 +171,14 @@ def refresh_user_settings() -> dict[str, object]:
     open audio stream) simply keep their current runtime value until then.
     """
     global USER_SETTINGS
-    global OLLAMA_MODEL_NAME, OLLAMA_MAX_TOKENS, OLLAMA_KEEP_ALIVE
+    global OLLAMA_MODEL_NAME, OLLAMA_MAX_TOKENS, OLLAMA_KEEP_ALIVE, OLLAMA_CONTEXT
     global VAD_THRESHOLD, VAD_SILENCE_SECONDS, INPUT_AUDIO_DEVICE, INPUT_GAIN
     global WHISPER_MODEL, WHISPER_BEAM_SIZE, FOLLOWUP_SECONDS
     USER_SETTINGS = _load_user_settings()
     OLLAMA_MODEL_NAME = str(USER_SETTINGS["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
     OLLAMA_MAX_TOKENS = 192 if USER_SETTINGS["response_mode"] == "fast" else 384
     OLLAMA_KEEP_ALIVE = str(USER_SETTINGS["ollama_keep_alive"])
+    OLLAMA_CONTEXT = int(USER_SETTINGS["ollama_num_ctx"])
     VAD_THRESHOLD = float(USER_SETTINGS["vad_threshold"])
     VAD_SILENCE_SECONDS = float(USER_SETTINGS["vad_silence_seconds"])
     INPUT_AUDIO_DEVICE = str(USER_SETTINGS["audio_device"])
@@ -290,7 +295,7 @@ def _slug(value: str) -> str:
 DEFAULT_OLLAMA_MODEL = f"{_slug(ASSISTANT_NAME)}-uncensored"
 OLLAMA_MODEL_NAME = str(USER_SETTINGS["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
 OLLAMA_BASE_URL = "http://localhost:11434"
-OLLAMA_CONTEXT = 8192
+OLLAMA_CONTEXT = int(USER_SETTINGS["ollama_num_ctx"])
 OLLAMA_MAX_TOKENS = 192 if USER_SETTINGS["response_mode"] == "fast" else 384
 OLLAMA_KEEP_ALIVE = str(USER_SETTINGS["ollama_keep_alive"])
 OLLAMA_MIN_FREE_VRAM_MB = 3300

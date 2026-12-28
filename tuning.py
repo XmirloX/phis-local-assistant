@@ -168,7 +168,7 @@ def apply_value(name: str, value: Any) -> tuple[bool, str]:
         elif name == "whisper_prompt":
             _save_settings({"asr_prompt_mode": str(value)})
         elif name == "ollama_num_ctx":
-            config.OLLAMA_CONTEXT = int(value)
+            _save_settings({"ollama_num_ctx": int(value)})
         else:
             return False, f"parametro sconosciuto: {name}"
     except Exception as exc:
