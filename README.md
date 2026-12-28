@@ -2,6 +2,10 @@
 
 Assistente vocale e chat locale per Windows. Il nome si modifica cambiando solo `ASSISTANT_NAME` in `config.py`: wake word, tag Ollama e system prompt sono derivati da quella variabile.
 
+Il piano per latenza, comprensione vocale, qualità delle risposte, azioni e
+tuning è in `STATO.md`, nella sezione «Obiettivi attuali e piano proposto».
+Le attività pianificate non sono ancora funzionalità disponibili.
+
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 
 ## Installazione

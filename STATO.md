@@ -2,6 +2,21 @@
 
 Aggiornato il 20 dicembre 2026.
 
+## Obiettivi attuali e piano proposto
+
+Questi interventi sono pianificati. Le soglie definitive dipendono dalle misure sul PC.
+
+| Priorità | Intervento | Verifica |
+| --- | --- | --- |
+| 1 | Misurare latenza fine parlato → primo audio, ASR, VAD, Ollama, Piper ed esecuzione per tipo di turno | Mediana e P95 su un insieme ripetibile, a caldo e a freddo |
+| 2 | Migliorare la cattura vocale con calibrazione, pre-roll, segmentazione e confronto dei modelli Whisper CPU | Trascrizioni di prova con parole mancanti, WER e tempo ASR |
+| 3 | Valutare risposte e scelta degli strumenti su casi italiani rappresentativi | Correttezza, richieste riuscite, errori e conferme |
+| 4 | Rendere i lavori in background interrompibili e limitare code, timeout e tentativi | Test di arresto, guasti e recupero |
+| 5 | Ampliare le azioni locali con strumenti tipizzati e permessi espliciti | Test su documenti e app fittizi, conferme e verifica dell’esito |
+| 6 | Migliorare il tuning controllato con baseline comparabili, valutazione e rollback | Nessun cambiamento automatico a codice o permessi, regressioni bloccate |
+
+L’accesso a nuove cartelle, tipi di documento, rete o azioni di sistema richiede una decisione esplicita. Le ricerche web richiedono connessione e possono trasmettere la query al motore scelto.
+
 ## Correzioni dopo l’audit
 
 - A1/A10 separano il testo delle conferme dal contesto allegato, preservano gli eventi estranei e mostrano l’anteprima nello stato della UI.
