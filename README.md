@@ -12,6 +12,9 @@ Il report include mediana, P95 e massimo.
 Il tuning confronta i nuovi esperimenti con turni comparabili per ingresso,
 percorso, schermo e tipo di latenza. Può attendere più a lungo se tali turni
 sono rari.
+In caso di errore di inizializzazione audio, il worker segnala il problema e
+rilascia l’attesa del turno. Un worker che non si arresta impedisce un nuovo
+stream fino alla sua terminazione.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 

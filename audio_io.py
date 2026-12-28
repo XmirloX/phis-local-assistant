@@ -455,7 +455,8 @@ class AudioEngine:
         """Start a Piper worker and mute capture until its queue is drained."""
         if not self._speech_done.is_set():
             self.cancel_speech_stream(wait=True)
-            self._speech_done.wait()
+            if not self._speech_done.is_set():
+                raise RuntimeError("Il motore vocale precedente non si è ancora arrestato.")
         if self._mic_locked.is_set():
             return
         with self._speech_state_lock:
@@ -485,7 +486,9 @@ class AudioEngine:
             return
         if not self._speech_cancel.is_set():
             speech_queue.put(None)
-        self._speech_done.wait()
+        while not self._speech_done.wait(timeout=0.1):
+            if self._stop.is_set() or self._speech_cancel.is_set():
+                raise InterruptedError("Riproduzione interrotta.")
         with self._speech_state_lock:
             if self._speech_queue is speech_queue:
                 self._speech_queue = None
@@ -506,11 +509,12 @@ class AudioEngine:
             self._speech_done.wait(timeout=5)
 
     def _speech_worker(self, speech_queue: queue.Queue[str | None], cancel_event: threading.Event) -> None:
-        np, sd, _torch = self._load_audio_stack()
+        sd = None
         audio_seconds = 0.0
         speaking_reported = False
         tts_reported = False
         try:
+            np, sd, _torch = self._load_audio_stack()
             while not cancel_event.is_set() and not self._mic_locked.is_set():
                 try:
                     sentence = speech_queue.get(timeout=0.1)
@@ -549,9 +553,12 @@ class AudioEngine:
                           f"{config.log_line(sentence)}", flush=True)
                 finally:
                     audio_seconds += time.perf_counter() - sentence_started
+        except Exception as exc:
+            self.events.put(("error", f"Motore vocale non disponibile: {exc}"))
         finally:
             try:
-                sd.stop()
+                if sd is not None:
+                    sd.stop()
             except Exception:
                 pass
             self._muted.clear()
