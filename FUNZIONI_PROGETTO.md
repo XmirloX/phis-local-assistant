@@ -1,5 +1,24 @@
 # Phis Local — riferimento delle funzioni
 
+## Controlli di turno e interfaccia web
+
+- `turn_control.py` genera identificatori casuali, valida i nomi dei file e
+  scrive atomicamente risposte locali in `.runtime/`. `take_control` consuma
+  una risposta riferita a un identificatore; `clear_control` la rimuove.
+- `main._watch_turn` rileva lo stop del turno. Il flusso Ollama e il worker
+  audio osservano l'arresto. `_confirm_step` emette un identificatore per
+  ciascuna conferma e `_wait_confirmation` accetta anche le risposte locali
+  corrispondenti. Restano validi i controlli degli strumenti e i livelli di
+  conferma esistenti.
+- `launcher_web.Api.cancel_turn` e `confirm_action` accettano solo
+  l'identificatore attualmente mostrato. Gli eventi aggiuntivi
+  `PHIS_TURN`, `PHIS_CONFIRM` e `PHIS_STREAM_RESET` coordinano il ponte.
+  `get_state` ripristina lo stato di turno, conferma e contesto schermo
+  quando si apre una seconda finestra.
+- `ui/format.js` visualizza paragrafi, elenchi e codice tramite nodi di
+  testo. `ui/app.js` gestisce copia, invio multilinea, indicatori e controlli;
+  `ui/mini.js` sincronizza stop, conferme e contesto con la finestra principale.
+
 Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le funzioni presenti nel codice, il flusso di avvio e i limiti delle azioni. Aggiornato il 20 dicembre 2026.
 
 ## Aggiornamenti dopo l’audit

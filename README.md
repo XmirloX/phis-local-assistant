@@ -2,6 +2,23 @@
 
 Assistente vocale e chat locale per Windows. Il nome si modifica cambiando solo `ASSISTANT_NAME` in `config.py`: wake word, tag Ollama e system prompt sono derivati da quella variabile.
 
+## Conversazione e controlli
+
+Durante un turno il pulsante **Stop risposta** interrompe la generazione e
+l'audio del turno; **Ferma ascolto** continua a fermare il processo. Lo stop
+non annulla azioni già eseguite. Le azioni che richiedono conferma mostrano
+l'anteprima e i pulsanti **Conferma** e **Annulla** anche in Mini-Phis. Le
+conferme vocali e scritte restano disponibili. Le azioni critiche mantengono
+le due conferme previste dalla policy.
+
+In chat, Invio invia e Maiusc+Invio aggiunge una riga. **Nuova chat** azzera
+lo storico del modello e interrompe il turno in corso. Il testo in risposta
+può essere copiato dai pulsanti della chat, inclusi i blocchi di codice.
+Il rendering accetta una sintassi Markdown limitata e tratta l'HTML come
+testo. In Informazioni, **Verifica Ollama** aggiorna lo stato della
+connessione locale. Le impostazioni non salvate sono segnalate; la riduzione
+del movimento ha un'anteprima immediata.
+
 Il piano per latenza, comprensione vocale, qualità delle risposte, azioni e
 tuning è in `STATO.md`, nella sezione «Obiettivi attuali e piano proposto».
 Le attività pianificate sono indicate in `STATO.md`. La prima modifica alla

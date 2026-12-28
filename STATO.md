@@ -1,5 +1,28 @@
 # Stato del progetto Phis Local
 
+## Interfaccia web e controllo dei turni
+
+- Completati nel codice i controlli di stop e conferma per azione nella
+  finestra principale e in Mini-Phis, con identificatori per singolo turno
+  e singolo passaggio di conferma. La conferma vocale e scritta resta attiva.
+- Corretti il ripristino del contesto schermo, la gestione delle catture
+  concorrenti, il passaggio tra schede e il ripristino della bozza in caso
+  di invio non riuscito. Aggiunti rendering testuale limitato, copia,
+  suggerimenti iniziali e invio multilinea.
+- Aggiunti controlli di accessibilità, riduzione del movimento, indicazione
+  delle impostazioni non salvate, stato locale di Ollama, conferma prima
+  della rimozione di un fatto e avanzamento del tuning.
+- Il protocollo aggiunge eventi di turno e conferma e file di controllo
+  associati a identificatori in `.runtime/`. I messaggi precedenti restano
+  disponibili. Lo stop non può invertire un'azione già eseguita.
+- Verificati con test automatici i controlli locali e il parser testuale.
+  La suite Python conta 226 test superati e il parser 2 test Node superati.
+  Sono passati anche compilazione Python, controllo sintattico JavaScript
+  e controllo statico degli ID HTML. La resa visiva, lo stop durante audio
+  reale e le scale Windows richiedono ancora una prova interattiva.
+- La rimozione dei fatti richiede conferma e resta nello storico delle
+  modifiche. Non è stato aggiunto un pulsante per ripristinarli.
+
 Aggiornato il 20 dicembre 2026.
 
 ## Obiettivi attuali e piano proposto

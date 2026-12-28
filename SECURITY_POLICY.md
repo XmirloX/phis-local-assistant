@@ -36,6 +36,15 @@ La lista comprende `Get-Process` con eventuale `-Id`, `Get-Service` con eventual
 
 ## Conferme vocali e limiti
 
+La UI web può rispondere alla conferma mostrata usando un identificatore
+casuale per ogni passaggio. Il launcher accetta solo l'identificatore attivo
+e scrive la risposta in modo atomico nella directory di controllo locale.
+Ogni conferma critica richiede un identificatore distinto. Questi file
+coordinano processi dello stesso account Windows e non costituiscono un
+confine di autenticazione contro altri processi con accesso alla cartella.
+Lo stop interrompe il turno quando viene osservato e non annulla operazioni
+già eseguite.
+
 Le conferme usano solo il testo della risposta, escludendo il contesto dello
 schermo allegato. Gli eventi estranei vengono restituiti alla coda. La
 conferma resta esposta a chiunque possa usare la sessione o il microfono.
