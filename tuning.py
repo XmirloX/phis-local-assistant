@@ -329,13 +329,15 @@ def run_golden_suite(chat_fn) -> dict[str, Any]:
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
-                    continue
-                if record.get("input") and record.get("expect"):
+                    return {"ok": False, "total": len(cases), "failed": ["Caso JSON non valido."]}
+                if isinstance(record, dict) and record.get("input") and record.get("expect"):
                     cases.append(record)
+                else:
+                    return {"ok": False, "total": len(cases), "failed": ["Caso golden incompleto."]}
     except OSError:
-        return {"ok": True, "total": 0, "failed": []}
+        return {"ok": False, "total": 0, "failed": ["Suite golden non leggibile."]}
     if not cases:
-        return {"ok": True, "total": 0, "failed": []}
+        return {"ok": False, "total": 0, "failed": ["Nessun caso golden valido."]}
     system = config.SYSTEM_PROMPT
     failed: list[str] = []
     for case in cases:
@@ -343,6 +345,8 @@ def run_golden_suite(chat_fn) -> dict[str, Any]:
             payload = chat_fn([
                 {"role": "system", "content": system},
                 {"role": "user", "content": str(case["input"])}])
+        except InterruptedError:
+            return {"ok": False, "interrupted": True, "total": len(cases), "failed": failed[:10]}
         except Exception as exc:
             failed.append(f"{case['input'][:40]} -> errore: {str(exc)[:60]}")
             continue
@@ -508,6 +512,8 @@ def _decide(state: dict[str, Any], recent: list[dict[str, Any]],
                 golden_report = run_golden_suite(chat_fn)
             finally:
                 GOLDEN_RUNNING.clear()
+            if golden_report.get("interrupted"):
+                return
             if not golden_report.get("ok"):
                 decision = "rollback"
                 reason = "golden suite fallita"

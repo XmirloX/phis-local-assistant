@@ -79,6 +79,7 @@ def _confirm_speech_verdict(text: str, timing: dict[str, Any]) -> str:
         return "neg"
     return "invalid"
 _OLLAMA_REQUEST_LOCK = threading.Lock()
+_INTERACTIVE_ACTIVE = threading.Event()
 
 # Consolidamento memoria: parte solo dopo questo periodo di inattivita'.
 MEMORY_IDLE_SECONDS = 180
@@ -265,9 +266,11 @@ def _ollama_chat(messages: list[dict[str, Any]], with_tools: bool = True,
                  tool_schemas: list | None = None,
                  num_predict: int | None = None) -> dict[str, Any]:
     while not _OLLAMA_REQUEST_LOCK.acquire(timeout=0.2):
-        if config.STOP_FILE.exists():
-            raise RuntimeError("Arresto richiesto dal launcher.")
+        if config.STOP_FILE.exists() or _INTERACTIVE_ACTIVE.is_set():
+            raise InterruptedError("Richiesta interattiva prioritaria.")
     try:
+        if _INTERACTIVE_ACTIVE.is_set():
+            raise InterruptedError("Richiesta interattiva prioritaria.")
         return _ollama_chat_once(messages, with_tools, tool_schemas, num_predict)
     finally:
         _OLLAMA_REQUEST_LOCK.release()
@@ -505,8 +508,22 @@ def _ollama_chat_once(messages: list[dict[str, Any]], with_tools: bool = True,
     if config.STOP_FILE.exists():
         raise RuntimeError("Arresto richiesto dal launcher.")
     started_at = time.perf_counter()
+    holder: dict[str, Any] = {}
+    holder_lock = threading.Lock()
+    done = threading.Event()
+
+    def interrupt_background() -> None:
+        while not done.wait(0.08):
+            if _INTERACTIVE_ACTIVE.is_set() or config.STOP_FILE.exists():
+                if _interrupt_pending_stream(holder, holder_lock):
+                    return
+
+    watcher = threading.Thread(target=interrupt_background, daemon=True)
+    watcher.start()
     try:
         _require_gpu_headroom()
+        if _INTERACTIVE_ACTIVE.is_set():
+            raise InterruptedError("Richiesta interattiva prioritaria.")
         body: dict[str, Any] = {
             "model": config.OLLAMA_MODEL_NAME,
             "messages": messages,
@@ -523,13 +540,24 @@ def _ollama_chat_once(messages: list[dict[str, Any]], with_tools: bool = True,
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST",
         )
-        with urllib.request.urlopen(request, timeout=240) as response:
+        opener = urllib.request.build_opener(_TrackedHTTPHandler(holder, holder_lock))
+        with opener.open(request, timeout=240) as response:
+            with holder_lock:
+                holder["response"] = response
+            if _INTERACTIVE_ACTIVE.is_set():
+                raise InterruptedError("Richiesta interattiva prioritaria.")
             return json.loads(response.read().decode("utf-8"))
-    except urllib.error.URLError as exc:
-        raise RuntimeError(
-            f"Ollama non è raggiungibile su {config.OLLAMA_BASE_URL}. Avvia Ollama dal menu Start e riprova."
-        ) from exc
+    except Exception as exc:
+        if _INTERACTIVE_ACTIVE.is_set() or config.STOP_FILE.exists():
+            raise InterruptedError("Richiesta in background interrotta.") from exc
+        if isinstance(exc, urllib.error.URLError):
+            raise RuntimeError(
+                f"Ollama non è raggiungibile su {config.OLLAMA_BASE_URL}. Avvia Ollama dal menu Start e riprova."
+            ) from exc
+        raise
     finally:
+        done.set()
+        watcher.join(timeout=0.25)
         print(f"PHIS_METRIC:OLLAMA seconds={time.perf_counter() - started_at:.2f}", flush=True)
 
 
@@ -1978,7 +2006,7 @@ def main() -> int:
     followup_until = 0.0
     turn_index = 0
 
-    def run_turn(command: str, transcript: str, capture_timing: dict[str, Any], *,
+    def _run_turn(command: str, transcript: str, capture_timing: dict[str, Any], *,
                  via_typed: bool = False, screen_context: str | None = None) -> bool:
         """Run one assistant turn; return True when shutdown was requested."""
         nonlocal turn_index, followup_until
@@ -2116,6 +2144,13 @@ def main() -> int:
         except Exception:
             pass
         return False
+
+    def run_turn(*args: Any, **kwargs: Any) -> bool:
+        _INTERACTIVE_ACTIVE.set()
+        try:
+            return _run_turn(*args, **kwargs)
+        finally:
+            _INTERACTIVE_ACTIVE.clear()
 
     try:
         while True:
