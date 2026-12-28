@@ -1724,9 +1724,7 @@ def _answer(
                 raise InterruptedError("Arresto richiesto dal launcher; nessuno strumento successivo è stato eseguito.")
             calls += 1
             if calls > config.MAX_TOOL_CALLS_PER_TURN:
-                messages.append({"role": "tool", "tool_name": call.get("function", {}).get("name", "unknown"),
-                                 "content": "Limite di strumenti per turno raggiunto."})
-                continue
+                return "Limite di strumenti per turno raggiunto.", False
             fn = call.get("function", {})
             name, arguments = fn.get("name", ""), fn.get("arguments", {})
             if isinstance(arguments, str):
