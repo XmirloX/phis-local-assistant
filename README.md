@@ -19,6 +19,14 @@ testo. In Informazioni, **Verifica Ollama** aggiorna lo stato della
 connessione locale. Le impostazioni non salvate sono segnalate; la riduzione
 del movimento ha un'anteprima immediata.
 
+Mini-Phis usa una barra da 56 px e una larghezza minima di 440 px.
+Le vecchie geometrie della barra chiusa vengono normalizzate all'avvio.
+La dimensione della card aperta viene ricordata separatamente. Trascina
+l'impugnatura a sinistra per spostare la barra e quella sotto la card per
+ridimensionarla. Il pulsante blu diventa Stop durante un turno. Esc nasconde
+la barra, la freccia su richiama l'ultimo messaggio scritto e l'avatar apre
+la finestra principale.
+
 Il piano per latenza, comprensione vocale, qualità delle risposte, azioni e
 tuning è in `STATO.md`, nella sezione «Obiettivi attuali e piano proposto».
 Le attività pianificate sono indicate in `STATO.md`. La prima modifica alla

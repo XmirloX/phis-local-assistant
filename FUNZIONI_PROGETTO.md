@@ -19,6 +19,15 @@
   testo. `ui/app.js` gestisce copia, invio multilinea, indicatori e controlli;
   `ui/mini.js` sincronizza stop, conferme e contesto con la finestra principale.
 
+- `launcher_web.Api._load_mini_geometry` normalizza le dimensioni della
+  barra chiusa e recupera separatamente l'altezza della card aperta.
+  `mini_save_geometry` conserva la geometria scelta.
+- `Api.preview_motion` inoltra l'anteprima temporanea delle animazioni al
+  Mini-Phis. L'uscita da Impostazioni ripristina il valore salvato.
+- La barra Mini-Phis mostra gli stati vocali, le risposte in streaming e le
+  conferme con livello e passaggio. La card supporta copia, anteprima schermo
+  e ridimensionamento tramite impugnatura.
+
 Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le funzioni presenti nel codice, il flusso di avvio e i limiti delle azioni. Aggiornato il 20 dicembre 2026.
 
 ## Aggiornamenti dopo l’audit

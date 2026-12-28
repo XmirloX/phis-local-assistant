@@ -1,5 +1,17 @@
 # Stato del progetto Phis Local
 
+## Correzioni successive alla verifica dell'interfaccia
+
+- Normalizzate le geometrie legacy del Mini-Phis e separata l'altezza
+  della card dalla barra chiusa. Barra compatta, grip dedicati, stati del
+  microfono, anteprima schermo, copia, stop e conferme sono aggiornati.
+- La chat impedisce invii aggiuntivi durante un turno, preservando le
+  conferme esplicite. Migliorati indicatori, accessibilità, focus del
+  dialogo, formattazione e anteprima condivisa delle animazioni.
+- Aggiunti test per geometria, streaming, conferme e tastiera del Mini-Phis.
+  La verifica visiva su WebView2 e il ridimensionamento nativo restano da
+  provare su Windows.
+
 ## Interfaccia web e controllo dei turni
 
 - Completati nel codice i controlli di stop e conferma per azione nella
