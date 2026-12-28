@@ -921,9 +921,20 @@ class Api:
     # Polling del registro (equivalente di _poll_process)
     # ------------------------------------------------------------------
     def _poll_loop(self) -> None:
+        last_errors: dict[str, float] = {}
+
+        def report(component: str, error: Exception) -> None:
+            now = time.monotonic()
+            if now - last_errors.get(component, float("-inf")) >= 30:
+                last_errors[component] = now
+                self._emit_log(f"[{component}] {type(error).__name__}: {error}\n")
+
         while not self._poll_stop.is_set():
             try:
-                screen_context.poll_foreground()
+                try:
+                    screen_context.poll_foreground()
+                except Exception as exc:
+                    report("Monitor finestre", exc)
                 if self._mini_hotkey_event.is_set():
                     self._mini_hotkey_event.clear()
                     self.toggle_mini()
@@ -940,9 +951,9 @@ class Api:
                         except OSError as exc:
                             self._emit_log(f"Chiusura del processo non riuscita: {exc}\n")
                         self._stop_deadline = None
-                time.sleep(0.3)
-            except Exception:
-                time.sleep(0.3)
+            except Exception as exc:
+                report("Monitor registro", exc)
+            self._poll_stop.wait(0.3)
 
     def _read_new_output(self) -> None:
         if not self.log_path.exists():
