@@ -227,10 +227,20 @@ def _gpu_free_mb() -> int | None:
         return None
 
 
+_RESIDENT_GPU_CHECK: tuple[str, float] | None = None
+
+
 def _require_gpu_headroom() -> None:
+    global _RESIDENT_GPU_CHECK
     # A model already resident in GPU memory has passed its initial allocation.
     # Keep it warm for follow-up turns instead of mistaking its own VRAM use for
     # insufficient free memory on every subsequent request.
+    model = config.OLLAMA_MODEL_NAME.casefold().removesuffix(":latest")
+    now = time.monotonic()
+    cached = _RESIDENT_GPU_CHECK
+    if cached and cached[0] == model and 0 <= now - cached[1] < 0.25:
+        return
+    _RESIDENT_GPU_CHECK = None
     try:
         request = urllib.request.Request(config.OLLAMA_BASE_URL.rstrip("/") + "/api/ps", method="GET")
         with urllib.request.urlopen(request, timeout=1.5) as response:
@@ -240,6 +250,7 @@ def _require_gpu_headroom() -> None:
             names = (str(item.get("name", "")), str(item.get("model", "")))
             if any(name.casefold().removesuffix(":latest") == expected for name in names):
                 if int(item.get("size_vram", 0) or 0) > 0:
+                    _RESIDENT_GPU_CHECK = (model, time.monotonic())
                     return
                 raise RuntimeError("Il modello Phis è già caricato senza usare VRAM; chiudi altri processi e riavvia Ollama.")
     except RuntimeError:
@@ -571,8 +582,7 @@ def _warm_ollama_model() -> None:
     try:
         # System prompt + schemi tool reali: scalda anche la prefix cache KV,
         # non solo il modello in VRAM. num_predict=1: basta il prefill.
-        warmup_schemas = (None if config.current_tools_mode() == "off"
-                          else tools.TOOL_SCHEMAS)
+        warmup_schemas = tools.schemas_for_command("Cerca un file nella cartella")
         _ollama_chat(
             [{"role": "system", "content": config.SYSTEM_PROMPT},
              {"role": "user", "content": "ok"}],
@@ -582,6 +592,25 @@ def _warm_ollama_model() -> None:
     except Exception as exc:
         if not config.STOP_FILE.exists():
             print(f"PHIS_MODEL:WARMUP_ERROR | Precaricamento saltato: {exc}", flush=True)
+
+
+def _budget_history(history: list[dict[str, Any]], system: str, current: str,
+                    schemas: list | None, context: int) -> list[dict[str, Any]]:
+    """Estimate token use conservatively and discard only complete old turns."""
+    def estimate(value: Any) -> int:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return (len(text.encode("utf-8")) + 2) // 3
+
+    reserve = min(1024, context // 4)
+    remaining = context - reserve - estimate(system) - estimate(current) - 8
+    if schemas:
+        remaining -= estimate(schemas)
+    kept = list(history)
+    costs = [estimate(item.get("content", "")) + 4 for item in kept]
+    while kept and sum(costs) > remaining:
+        del kept[:2]
+        del costs[:2]
+    return kept
 
 
 def _prepare_request(command: str) -> str:
@@ -1661,7 +1690,9 @@ def _answer(
         user_content += "\n\n<error_rules>" + error_rules.strip() + "</error_rules>"
     system_prompt = config.SYSTEM_PROMPT
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-    messages.extend(history)
+    turn_schemas = tools.schemas_for_command(command)
+    messages.extend(_budget_history(history, system_prompt, user_content, turn_schemas,
+                                    config.OLLAMA_CONTEXT))
     messages.append({"role": "user", "content": user_content})
     if turn_metrics is not None:
         turn_metrics["preparation_s"] = float(turn_metrics.get("preparation_s", 0.0)) + (
@@ -1671,7 +1702,6 @@ def _answer(
     retried_plain = False
     # Schemi tool del turno: decisi una volta (classifier/bundle/-off) e
     # riusati per tutte le chiamate del loop, così il prefisso resta stabile.
-    turn_schemas = tools.schemas_for_command(command)
     while True:
         if config.STOP_FILE.exists():
             raise InterruptedError("Arresto richiesto dal launcher.")
@@ -2128,6 +2158,7 @@ def main() -> int:
             req_at = turn_metrics.get("ollama_first_request_perf")
             tok_at = turn_metrics.get("ollama_first_token_perf")
             metrics = {
+                "route": "llm" if isinstance(req_at, (int, float)) else "direct",
                 "vad_s": turn_metrics.get("vad_wait_s"),
                 "asr_s": turn_metrics.get("asr_s"),
                 "preparation_s": turn_metrics.get("preparation_s"),

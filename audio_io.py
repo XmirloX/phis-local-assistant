@@ -314,7 +314,8 @@ class AudioEngine:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
-        self._load_audio_stack()
+        if not self._mic_locked.is_set():
+            self._load_audio_stack()
         self._stop.clear()
         self._startup_ready.clear()
         self._startup_error = None
@@ -436,6 +437,8 @@ class AudioEngine:
 
     def warmup_models(self, *, asr: bool = True) -> None:
         """Load CPU speech models in the background so the first turn is faster."""
+        if self._mic_locked.is_set():
+            return
         loaders = [] if not asr else [("WHISPER_READY", self._get_whisper)]
         loaders.append(("PIPER_READY", self._get_piper))
         for marker, loader in loaders:
@@ -492,11 +495,12 @@ class AudioEngine:
         speech_queue = self._speech_queue
         if speech_queue is not None:
             speech_queue.put(None)
-        try:
-            _np, sd, _torch = self._load_audio_stack()
-            sd.stop()
-        except Exception:
-            pass
+        if self._audio_imports is not None:
+            try:
+                _np, sd, _torch = self._audio_imports
+                sd.stop()
+            except Exception:
+                pass
         if wait and threading.current_thread() is not self._speech_thread:
             self._speech_done.wait(timeout=5)
 
@@ -515,33 +519,35 @@ class AudioEngine:
                     break
                 if cancel_event.is_set() or self._mic_locked.is_set():
                     break
+                sentence_started = time.perf_counter()
                 try:
                     piper = self._get_piper()
-                    synth_started = time.perf_counter()
                     if not tts_reported:
                         tts_reported = True
                         self._notify_turn_tts_start()
                     chunks = piper.synthesize(sentence)
                     for chunk in chunks:
-                        audio_seconds += time.perf_counter() - synth_started
                         if cancel_event.is_set():
                             break
                         if not speaking_reported:
                             print("PHIS_STATUS:SPEAKING | Phis sta parlando; il microfono è in pausa.", flush=True)
                             speaking_reported = True
                         samples = np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16)
-                        play_started = time.perf_counter()
+                        if cancel_event.is_set():
+                            break
+                        sd.play(samples, samplerate=chunk.sample_rate, blocking=False)
+                        if cancel_event.is_set():
+                            sd.stop()
+                            break
                         self._notify_turn_first_audio()
-                        sd.play(samples, samplerate=chunk.sample_rate, blocking=True)
-                        audio_seconds += time.perf_counter() - play_started
-                        synth_started = time.perf_counter()
-                    else:
-                        audio_seconds += time.perf_counter() - synth_started
+                        sd.wait()
                 except Exception as exc:
                     if cancel_event.is_set():
                         break
                     print(f"\n[{config.ASSISTANT_NAME}, TTS non disponibile: {config.log_line(exc)}] "
                           f"{config.log_line(sentence)}", flush=True)
+                finally:
+                    audio_seconds += time.perf_counter() - sentence_started
         finally:
             try:
                 sd.stop()

@@ -922,6 +922,7 @@ class Api:
     # ------------------------------------------------------------------
     def _poll_loop(self) -> None:
         last_errors: dict[str, float] = {}
+        last_output = 0.0
 
         def report(component: str, error: Exception) -> None:
             now = time.monotonic()
@@ -938,7 +939,8 @@ class Api:
                 if self._mini_hotkey_event.is_set():
                     self._mini_hotkey_event.clear()
                     self.toggle_mini()
-                self._read_new_output()
+                if self._read_new_output():
+                    last_output = time.monotonic()
                 if self.process:
                     return_code = self.process.poll()
                     if return_code is not None:
@@ -953,11 +955,13 @@ class Api:
                         self._stop_deadline = None
             except Exception as exc:
                 report("Monitor registro", exc)
-            self._poll_stop.wait(0.3)
+            active = self.process is not None
+            streaming = time.monotonic() - last_output < 1.0
+            self._poll_stop.wait(0.08 if active and streaming else 0.15 if active else 0.3)
 
-    def _read_new_output(self) -> None:
+    def _read_new_output(self) -> bool:
         if not self.log_path.exists():
-            return
+            return False
         try:
             size = self.log_path.stat().st_size
             if size < self._log_position:
@@ -969,11 +973,12 @@ class Api:
                 data = handle.read(65536)
                 self._log_position = handle.tell()
         except OSError:
-            return
+            return False
         if data:
             text = self._log_decoder.decode(data, final=False)
             if text:
                 self._consume_output_text(text)
+        return bool(data)
 
     def _consume_output_text(self, text: str) -> None:
         self._emit_log(text)

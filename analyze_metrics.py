@@ -53,6 +53,23 @@ def phase_values(records: list[dict[str, Any]], key: str) -> list[float]:
     return values
 
 
+def grouped_event_metrics(path: Path) -> dict[tuple[str, str, bool], list[dict[str, Any]]]:
+    groups: dict[tuple[str, str, bool], list[dict[str, Any]]] = {}
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict) or not isinstance(event.get("metrics"), dict):
+                continue
+            metrics = event["metrics"]
+            key = (str(event.get("via", "unknown")), str(metrics.get("route", "unknown")),
+                   bool(event.get("screen")))
+            groups.setdefault(key, []).append(metrics)
+    return groups
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Calcola mediana e valore peggiore delle fasi di Phis.")
     parser.add_argument(
@@ -60,7 +77,22 @@ def main() -> int:
         default=Path(__file__).resolve().parent / "logs",
         help="log UTF-8 o cartella log (predefinito: logs/; include phis-legacy-*.log)",
     )
+    parser.add_argument("--events", type=Path,
+                        help="Raggruppa le metriche da events.jsonl per ingresso, percorso e schermo.")
     args = parser.parse_args()
+    if args.events:
+        try:
+            groups = grouped_event_metrics(args.events)
+        except (OSError, UnicodeError) as exc:
+            parser.error(str(exc))
+        for (via, route, screen), records in sorted(groups.items()):
+            print(f"{via} / {route} / schermo={screen} — {len(records)} turni")
+            for key in ("vad_s", "asr_s", "preparation_s", "llm_ttft_s",
+                        "llm_total_s", "first_audio_s", "turn_s"):
+                values = phase_values(records, key)
+                if values:
+                    print(f"  {key}: mediana {statistics.median(values):.3f}s, peggiore {max(values):.3f}s")
+        return 0
     if args.logfile.is_dir():
         paths = sorted(args.logfile.glob("phis*.log"))
     elif args.logfile.is_file():
