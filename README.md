@@ -17,6 +17,8 @@ rilascia l’attesa del turno. Un worker che non si arresta impedisce un nuovo
 stream fino alla sua terminazione.
 Le chiamate agli strumenti con argomenti JSON non validi vengono rifiutate
 prima dell’esecuzione.
+La suite golden rifiuta anche le chiamate agli strumenti presentate come risposte
+testuali. Il confronto con parole attese richiede ancora una valutazione umana per la correttezza dei contenuti.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 

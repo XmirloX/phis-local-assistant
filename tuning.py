@@ -20,6 +20,7 @@ import os
 import statistics
 import threading
 import time
+import unicodedata
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -323,6 +324,32 @@ def _error_rate(summaries: list[dict[str, Any]]) -> float | None:
 
 # --- golden suite -----------------------------------------------------------
 
+def _golden_reply_matches(payload: Any, expected: str) -> bool:
+    """Check a text answer without accepting a tool call containing the keyword."""
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, dict) or message.get("tool_calls"):
+        return False
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip() or not expected.strip():
+        return False
+    candidate = content.strip()
+    if candidate.startswith("```") and candidate.endswith("```"):
+        lines = candidate.splitlines()
+        candidate = "\n".join(lines[1:-1]).strip()
+    try:
+        parsed = json.loads(candidate) if candidate.startswith("{") else None
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict) and ("tool_calls" in parsed or "function" in parsed
+                                      or ("name" in parsed and "arguments" in parsed)):
+        return False
+
+    def normalized(text: str) -> str:
+        text = unicodedata.normalize("NFKD", text.lower())
+        return "".join(c for c in text if not unicodedata.combining(c))
+
+    return normalized(expected) in normalized(content)
+
 def run_golden_suite(chat_fn) -> dict[str, Any]:
     """Esegue tests/golden/*.jsonl: ogni riga e' {"input","expect"}.
 
@@ -360,13 +387,9 @@ def run_golden_suite(chat_fn) -> dict[str, Any]:
         except Exception as exc:
             failed.append(f"{case['input'][:40]} -> errore: {str(exc)[:60]}")
             continue
-        message = payload.get("message", {}) if isinstance(payload, dict) else {}
-        content = str(message.get("content") or "")
-        import unicodedata
-        def _norm(t: str) -> str:
-            t = unicodedata.normalize("NFKD", t.lower())
-            return "".join(c for c in t if not unicodedata.combining(c))
-        if _norm(str(case["expect"])) not in _norm(content):
+        message = payload.get("message") if isinstance(payload, dict) else None
+        content = str(message.get("content") or "") if isinstance(message, dict) else ""
+        if not _golden_reply_matches(payload, str(case["expect"])):
             failed.append(f"{case['input'][:40]} -> «{content[:60]}»")
     return {"ok": not failed, "total": len(cases), "failed": failed[:10]}
 
