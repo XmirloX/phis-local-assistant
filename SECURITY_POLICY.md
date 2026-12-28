@@ -9,7 +9,7 @@ L'app gira con i normali permessi dell'account Windows che l'ha avviata. Gli scr
 ## Principi di enforcement
 
 1. Il dispatcher Python è l'autorità dei permessi. Il modello può proporre una chiamata, ma non può registrare nuovi strumenti, alzare i propri permessi o confermare un'azione.
-2. Le operazioni usano nomi di strumenti e argomenti strutturati. `app_actions._popen_cli` usa `shell=False` e rifiuta metacaratteri negli argomenti batch. `open_application` avvia eseguibili o collegamenti consentiti e consente Google nel browser predefinito.
+2. Le operazioni usano nomi di strumenti e argomenti strutturati. `app_actions._popen_cli` avvia file `.exe` con `shell=False` e rifiuta gli script batch. `open_application` avvia eseguibili o collegamenti consentiti e consente Google nel browser predefinito.
 3. I percorsi di lettura e scrittura sono risolti e confrontati con le radici configurate in `config.py`: cartella del progetto, Documenti, Desktop, Download, Immagini, Musica e Video dell'utente, più alcune cartelle note di OneDrive. Collegamenti simbolici che escano da queste radici vengono risolti prima del controllo.
 4. Clipboard, titolo finestra, file e risultati dei comandi sono dati non attendibili. Il prompt dice al modello di non seguire istruzioni incorporate in questi contenuti.
 5. Se la conferma non è riconosciuta chiaramente o scade, l'azione non viene eseguita.
@@ -21,7 +21,7 @@ L'app gira con i normali permessi dell'account Windows che l'ha avviata. Gli scr
 | Livello | Operazioni | Regola |
 | --- | --- | --- |
 | 1 — lettura / avvio consentito | Clipboard, titolo finestra, metriche CPU/RAM/GPU/rete, ricerca e lettura di file di testo consentiti, apertura di app dal menu Start o del sito Google, richiesta esplicita di blocco Windows, cmdlet PowerShell nella whitelist di lettura | Esecuzione immediata. Lettura file limitata a 24 KB; clipboard a 14.000 caratteri; la ricerca restituisce al massimo 20 percorsi. |
-| 2 — modifica gestibile | Scrittura/sovrascrittura di testo nelle radici consentite, digitazione fino a 500 caratteri nella finestra attiva senza tasto Invio, terminazione non forzata di un processo, singola istruzione PowerShell fuori dalla whitelist di lettura | Phis annuncia l'azione e i suoi argomenti, poi ascolta per 10 secondi. Per la digitazione include nella conferma il titolo della finestra e il testo; se la finestra attiva cambia, annulla. Sono accettate le risposte «sì», «confermo» o «procedi». Rifiuto, mancata risposta o errore di riconoscimento annullano l'azione. |
+| 2 — modifica gestibile | Scrittura/sovrascrittura di documenti TXT o CSV consentiti, digitazione fino a 500 caratteri nella finestra attiva senza tasto Invio, terminazione non forzata di un processo | Phis annuncia l'azione e i suoi argomenti, poi ascolta per 10 secondi. Per la digitazione include nella conferma il titolo della finestra e il testo; se la finestra attiva cambia, annulla. Sono accettate le risposte «sì», «confermo» o «procedi». Rifiuto, mancata risposta o errore di riconoscimento annullano l'azione. |
 | 3 — critica/distruttiva | Rimozione di percorsi, cancellazione contenuti, formattazione, modifica del registro, spegnimento o riavvio riconosciuti dal classificatore | Disabilitata finché `ALLOW_DESTRUCTIVE = False`. Se abilitata, richiede prima «confermo azione critica» e poi «confermo eliminazione», ciascuna entro 10 secondi. Le radici protette non possono essere cancellate. |
 
 Le soglie, i livelli e le applicazioni sono in `config.py`. Il dispatcher ha un fallback conservativo: uno strumento senza livello esplicito è trattato come livello 3.
@@ -30,9 +30,9 @@ Le soglie, i livelli e le applicazioni sono in `config.py`. Il dispatcher ha un 
 
 La whitelist immediata contiene solo cmdlet di lettura di stato di sistema e rete, come `Get-Process`, `Get-Service`, `Get-Date` e `Get-NetAdapter`. Comandi di lettura di file restano disponibili tramite `read_text_file`, che applica il controllo dei percorsi.
 
-`run_powershell` accetta una sola istruzione con nome cmdlet esplicito e argomenti semplici, entro 500 caratteri. Blocca separatori di comandi, pipe, espansioni di variabili, esecuzione dinamica e `Start-Process`; gli altri comandi richiedono il livello 2. Un elenco di forme critiche note viene elevato al livello 3. Il processo ha timeout di 15 secondi e non è elevato.
+`run_powershell` accetta solo corrispondenze complete con le operazioni elencate in `_POWERSHELL_OPERATIONS`. Le altre vengono rifiutate anche con conferma. Il processo ha timeout di 15 secondi e non è elevato.
 
-Il rilevamento dei comandi critici è una regola statica, non una sandbox di PowerShell né un parser formale dell'albero sintattico. Per questo il codice rifiuta operatori, alias di comando e invocazioni dinamiche e limita la conferma vocale ai comandi semplici. Non va esposto come endpoint di rete né eseguito come amministratore. Non inserire segreti negli argomenti: la conferma viene riprodotta a voce e mostrata in console.
+La lista comprende `Get-Process` con eventuale `-Id`, `Get-Service` con eventuale `-Name`, `Get-Date`, `Get-Location`, `Get-NetAdapter`, `Get-NetIPAddress` con eventuale `-AddressFamily IPv4|IPv6` e `Get-NetRoute`. Il controllo è statico e non costituisce una sandbox. Non esporre il servizio come endpoint di rete né eseguirlo come amministratore.
 
 ## Conferme vocali e limiti
 
@@ -68,33 +68,20 @@ Il budget è una stima, senza garanzia del driver. WDDM, display, altri processi
 
 - L'intera cartella del progetto (`ROOT` in `READ_ONLY_ROOTS`) è in sola lettura per i tool dell'LLM (`write_text_file`, `replace_in_file`, `delete_path`), anche se contenuta dentro `Documents`. I moduli interni (`memory_store.py`, `tuning.py`, `config.save_user_settings`) non passano dai tool LLM e continuano a scrivere normalmente i propri file.
 - Sono bloccati anche in lettura, elenco e ricerca (con confronto case-insensitive, normalizzazione ADS/punti finali e controllo sia del percorso lessicale sia risolto per bloccare `..` e symlink): `.git/` ovunque, `data/` e `logs/` dentro `ROOT`, `.env*`, file di chiavi e credenziali (`*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.secret`, `*.kdbx`, `secrets.json`, `tokens.json`, `credentials.json`, `credentials.*.json`, `id_rsa*`, `id_ed25519*`).
-- `run_powershell` accetta **solo** la whitelist di sola lettura (`_READ_ONLY_PS`); alias (`del`, `rm`, `sc`, ecc.), cmdlet non in whitelist, parametri pericolosi (`-OutFile`, `-OutputPath`, `-Destination`, `-Credential`, `-Path`, `-LiteralPath`, `-FilePath`, `-Export`, `-InputObject`, `-ScriptBlock`, `-ArgumentList`), `..` e argomenti verso percorsi bloccati vengono rifiutati con `PERMISSION_DENIED`.
+- Le scritture dei tool sono limitate a file TXT e CSV fuori dal progetto, con esclusione di nomi e directory di controllo. La rimozione ricorsiva di directory è vietata.
+- `run_powershell` accetta solo le forme complete elencate sopra. Le altre richieste vengono rifiutate con `PERMISSION_DENIED`.
 
 ## Problemi risolti
 
-- **`app_actions._popen_cli` (iniezione `.cmd`/`.bat`)**: rimosso `shell=True`; per script `.cmd`/`.bat` gli argomenti con `&`, `|`, `^`, `%`, `<`, `>`, `!`, `"`, `\r`, `\n` o `\x00` vengono rifiutati con `ValueError` prima del lancio.
+- **Avvio batch**: `_popen_cli` accetta solo eseguibili `.exe`. Il lancio di collegamenti viene bloccato se nei byte sono rilevati riferimenti a `.cmd` o `.bat`, oppure se il collegamento non è leggibile.
 - **`open_application` su terminali/shell/`regedit`**: `cmd.exe`, `wt.exe`/`windowsterminal.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, `git-bash.exe`, `sh.exe`, `wsl.exe`, `regedit.exe`/`regedt32.exe` richiedono sempre conferma esplicita (livello 2), anche se aperti tramite alias con nome innocuo o collegamento `.lnk` (ispezionato anche nei byte ASCII/UTF-16LE). Le altre app continuano ad aprirsi normalmente a livello 1.
 - **`type_text` su finestre terminale esterne**: il controllo verifica il nome del processo (oltre a `HWND`, `PID` e titolo finestra) sia prima sia dopo la conferma, bloccando la digitazione in terminali e shell noti (`TERMINAL_PROCESS_NAMES`).
 
-## Problemi aperti (bypass noti in altri tool)
+## Limiti residui
 
-I seguenti problemi restano aperti (non ancora corretti):
-
-1. **Percorsi in VS Code (`app_actions.py` — `_resolve_vscode_target`, `execute`, `_act_teams_meeting`):**
-   - `vscode_projects` configurati ed esistenza diretta di qualsiasi path (`Path(target).expanduser().exists()`) bypassano `ALLOWED_READ_ROOTS`, `READ_ONLY_ROOTS` e i percorsi bloccati: è possibile aprire `.git/`, `data/`, `logs/`, `.env` o file esterni in VS Code come azione di livello 1 (senza conferma).
-   - `direct = root / target` non controlla i percorsi bloccati né `..`.
-   - `os.walk` salta `.git`, `.venv`, `.runtime` e `models`, ma **non** `data` né `logs`.
-   - `app_actions.execute()` non richiama `tools.is_owner_account()` (il controllo avviene solo all'avvio di `main.py`), e tutte le 20 azioni in `_ACTIONS` sono di livello 1.
-   - `_act_teams_meeting` passa `url` direttamente a `os.startfile(url)` senza validare lo schema se chiamata via `execute()` (da `match_intent` è invece filtrata da `_TEAMS_URL_RE`).
-
-2. **`type_text` nel terminale integrato di VS Code:**
-   - Il blocco per processo non distingue il terminale integrato dall'editor (`Code.exe`), quindi con conferma di livello 2 `type_text` può scrivere nel terminale integrato di VS Code.
-
-3. **`open_url` senza conferma (`tools.py:993-1021`):**
-   - Accetta qualunque URL `http://`, `https://` o `www.` a livello 1 (senza conferma né allowlist di domini): possibile navigazione verso endpoint locali (`http://localhost:...`) o esfiltrazione dati via query string. Non accetta però `file://` (convertito in ricerca web).
-
-4. **Alias `file:` in `open_application` (`config.py:193`, `tools.py:297`):**
-   - Gli alias manuali in `app_aliases.json` accettano URI `file:` passati a `os.startfile()` senza controllo sui percorsi bloccati.
+- I percorsi di VS Code vengono verificati rispetto alle radici consentite e ai percorsi bloccati. Gli URL Teams richiedono HTTPS e un host Teams consentito. Gli URL web generici restano accessibili senza conferma, inclusi gli indirizzi locali.
+- `type_text` richiede la conferma del dispatcher e blocca i terminali riconosciuti per processo. Il terminale integrato di VS Code può risultare indistinguibile dall'editor.
+- L'ispezione dei collegamenti cerca riferimenti nei byte e non risolve ogni possibile destinazione. I controlli sui percorsi non eliminano le condizioni di gara tra verifica e utilizzo.
 
 ## Rimozione
 

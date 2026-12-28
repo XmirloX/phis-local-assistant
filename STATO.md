@@ -2,6 +2,15 @@
 
 Aggiornato il 20 dicembre 2026.
 
+## Fase 2 — Sicurezza
+
+- B2 limita le scritture dei tool a documenti TXT e CSV consentiti fuori dal progetto e blocca la rimozione ricorsiva di cartelle.
+- I bypass verificati sono stati ridotti con controlli su argomenti, percorsi VS Code, URL e conferma della digitazione.
+- B1 limita PowerShell a operazioni di lettura esplicite con argomenti ammessi.
+- B8 blocca gli avvii batch diretti e i collegamenti con riferimenti batch rilevabili.
+- La suite automatica usa dati fittizi. Restano da verificare su Windows i comportamenti reali delle integrazioni. I limiti dei collegamenti e della digitazione sono descritti in `SECURITY_POLICY.md`.
+- B4 e B16 restano in attesa di una decisione sul protocollo.
+
 ## Fase 2 — Blocco 1
 
 - B3 interrompe il turno quando il modello supera il limite di strumenti.
