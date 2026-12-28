@@ -276,6 +276,7 @@ def asr_prompt_options() -> tuple[str, str]:
 class AudioEngine:
     def __init__(self) -> None:
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._deferred_events: deque[tuple[str, Any]] = deque()
         self._stop = threading.Event()
         self._muted = threading.Event()
         self._mic_locked = threading.Event()
@@ -358,7 +359,13 @@ class AudioEngine:
                 return
 
     def get_event(self, timeout: float | None = None) -> tuple[str, Any]:
+        if self._deferred_events:
+            return self._deferred_events.popleft()
         return self.events.get(timeout=timeout)
+
+    def restore_events(self, events: list[tuple[str, Any]]) -> None:
+        """Return unrelated events to the main consumer in their original order."""
+        self._deferred_events.extendleft(reversed(events))
 
     def lock_microphone(self) -> None:
         "Permanently disable mic capture until unlock (chat-only mode)."

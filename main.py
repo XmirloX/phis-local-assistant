@@ -572,112 +572,73 @@ def _prepare_request(command: str) -> str:
     return command
 
 
-def _request_confirmation(audio: AudioEngine, level: int, preview: str) -> bool:
-    chat_mode = audio.microphone_locked()
-    hint = ("Per confermare entro dieci secondi, scrivi: sì, confermo oppure procedi."
-            if chat_mode else
-            "Per confermare entro dieci secondi, di': sì, confermo oppure procedi.")
-    print("\nCONFERMA RICHIESTA\n" + preview + "\n", flush=True)
-    if level == 2:
-        audio.speak(preview + " " + hint)
-        print(f"PHIS_STATUS:CONFIRMATION | Attendo la conferma {'scritta' if chat_mode else 'vocale'}.", flush=True)
-        deadline = time.monotonic() + config.CONFIRMATION_TIMEOUT_SECONDS
-        strict = bool(config.USER_SETTINGS.get("confirm_strict", False)) and not chat_mode
-        invalid_count = 0
-        reprompted = False
-        while time.monotonic() < deadline:
-            if config.STOP_FILE.exists():
-                return False
+def _confirmation_text(kind: str, payload: Any) -> str:
+    if kind == "speech":
+        return _speech_event_text(payload)
+    if kind == "typed" and isinstance(payload, tuple):
+        return str(payload[0]) if payload else ""
+    return str(payload or "")
+
+
+def _wait_confirmation(audio: AudioEngine, positive: set[str], negative: set[str],
+                       *, fresh_only: bool = False) -> bool:
+    """Only explicit replies authorize an action; preserve unrelated queued events."""
+    deferred: list[tuple[str, Any]] = []
+    deadline = time.monotonic() + config.CONFIRMATION_TIMEOUT_SECONDS
+    try:
+        if fresh_only:
+            for _ in range(1000):
+                try:
+                    deferred.append(audio.get_event(timeout=0))
+                except queue.Empty:
+                    break
+        while time.monotonic() < deadline and not config.STOP_FILE.exists():
             try:
-                kind, text = audio.get_event(timeout=min(0.1, max(0.01, deadline - time.monotonic())))
+                kind, payload = audio.get_event(timeout=min(0.1, max(0.01, deadline - time.monotonic())))
             except queue.Empty:
-                continue
-            if kind == "sentinel":
-                print("\n" + text)
-                audio.speak(text)
                 continue
             if kind not in ("speech", "typed"):
+                deferred.append((kind, payload))
                 continue
-            payload = text
-            text = _speech_event_text(payload) if kind == "speech" else str(payload)
-            if config.STOP_FILE.exists():
+            normalized = _normalize(_confirmation_text(kind, payload))
+            if normalized in negative:
                 return False
-            if strict and kind == "speech":
-                timing = payload.get("timing", {}) if isinstance(payload, dict) else {}
-                verdict = _confirm_speech_verdict(text, timing if isinstance(timing, dict) else {})
-                if verdict == "invalid":
-                    invalid_count += 1
-                    if invalid_count == 1 and not reprompted:
-                        reprompted = True
-                        print("PHIS_STATUS:CONFIRMATION | Risposta non valida; ripeto la domanda una volta.", flush=True)
-                        audio.speak("Non ho capito. Confermi? Di' sì per procedere oppure no per annullare.")
-                        continue
-                    return False
-                return verdict == "pos"
-            normalized = _normalize(text)
-            words = normalized.split()
-            if any(word in CONFIRM_WORDS for word in words[:3]) and not any(word in {"no", "non", "annulla", "stop"} for word in words[:4]):
-                return True
-            if any(word in {"no", "non", "annulla", "stop"} for word in words[:4]):
-                return False
+            if normalized in positive:
+                if kind == "speech" and config.USER_SETTINGS.get("confirm_strict", False):
+                    timing = payload.get("timing", {}) if isinstance(payload, dict) else {}
+                    if _confirm_speech_verdict(normalized, timing) != "pos":
+                        return False
+                return not config.STOP_FILE.exists()
+            if kind == "typed":
+                deferred.append((kind, payload))
+            # Unrecognized speech cannot authorize an action.
         return False
+    finally:
+        audio.restore_events(deferred)
 
+
+def _request_confirmation(audio: AudioEngine, level: int, preview: str) -> bool:
+    chat_mode = audio.microphone_locked()
+    hint = ("Scrivi" if chat_mode else "Di'") + " sì, confermo oppure procedi entro dieci secondi."
+    print("\nCONFERMA RICHIESTA\n" + preview + "\n", flush=True)
+    visible_preview = " ".join(preview.splitlines())
+    if level == 2:
+        audio.speak(preview + " " + hint)
+        print(f"PHIS_STATUS:CONFIRMATION | {visible_preview} {hint}", flush=True)
+        return _wait_confirmation(audio, {"si", "confermo", "procedi", "ok", "si confermo"},
+                                  {"no", "annulla", "stop", "non confermo"}, fresh_only=True)
     if level == 3:
-        first_prompt = ("Prima conferma: scrivi confermo azione critica entro dieci secondi."
-                        if chat_mode else
-                        "Prima conferma: di' confermo azione critica entro dieci secondi.")
-        audio.speak(preview + " " + first_prompt)
-        print(f"PHIS_STATUS:CONFIRMATION | Attendo la prima conferma {'scritta' if chat_mode else 'vocale'}.", flush=True)
-        first_deadline = time.monotonic() + config.CONFIRMATION_TIMEOUT_SECONDS
-        first_ok = False
-        while time.monotonic() < first_deadline:
-            if config.STOP_FILE.exists():
-                return False
-            try:
-                kind, text = audio.get_event(timeout=min(0.1, max(0.01, first_deadline - time.monotonic())))
-            except queue.Empty:
-                continue
-            if kind == "sentinel":
-                audio.speak(text)
-                continue
-            answered = kind in ("speech", "typed")
-            if answered:
-                text = _speech_event_text(text) if kind == "speech" else str(text)
-            if config.STOP_FILE.exists():
-                return False
-            if answered and "confermo azione critica" in _normalize(text):
-                first_ok = True
-                break
-            if answered and any(word in _normalize(text).split() for word in ("no", "annulla", "stop")):
-                return False
-        if not first_ok:
+        first = ("Scrivi" if chat_mode else "Di'") + " confermo azione critica entro dieci secondi."
+        audio.speak(preview + " " + first)
+        print(f"PHIS_STATUS:CONFIRMATION | {visible_preview} {first}", flush=True)
+        if not _wait_confirmation(audio, {"confermo azione critica"},
+                                  {"no", "annulla", "stop"}, fresh_only=True):
             return False
-        second_prompt = ("Seconda conferma. Scrivi confermo eliminazione entro dieci secondi."
-                         if chat_mode else
-                         "Seconda conferma. Di' confermo eliminazione entro dieci secondi.")
-        audio.speak(second_prompt)
-        print(f"PHIS_STATUS:CONFIRMATION | Attendo la seconda conferma {'scritta' if chat_mode else 'vocale'}.", flush=True)
-        second_deadline = time.monotonic() + config.CONFIRMATION_TIMEOUT_SECONDS
-        while time.monotonic() < second_deadline:
-            if config.STOP_FILE.exists():
-                return False
-            try:
-                kind, text = audio.get_event(timeout=min(0.1, max(0.01, second_deadline - time.monotonic())))
-            except queue.Empty:
-                continue
-            if kind == "sentinel":
-                audio.speak(text)
-                continue
-            answered = kind in ("speech", "typed")
-            if answered:
-                text = _speech_event_text(text) if kind == "speech" else str(text)
-            if config.STOP_FILE.exists():
-                return False
-            if answered and "confermo eliminazione" in _normalize(text):
-                return True
-            if answered and any(word in _normalize(text).split() for word in ("no", "annulla", "stop")):
-                return False
-        return False
+        second = ("Scrivi" if chat_mode else "Di'") + " confermo eliminazione entro dieci secondi."
+        audio.speak(second)
+        print(f"PHIS_STATUS:CONFIRMATION | {second}", flush=True)
+        return _wait_confirmation(audio, {"confermo eliminazione"},
+                                  {"no", "annulla", "stop"}, fresh_only=True)
     return False
 
 
