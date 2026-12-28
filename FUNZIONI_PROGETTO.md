@@ -15,6 +15,7 @@ Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le 
 - `analyze_metrics.percentile` calcola il percentile interpolato. Il report mostra mediana, P95 e massimo per fase.
 - `tuning._event_summary` associa alle misure ingresso, percorso, schermo e tipo di latenza. `_baseline` seleziona il gruppo più numeroso e `_comparison` conserva i campioni compatibili per i nuovi esperimenti.
 - `AudioEngine._speech_worker` segnala gli errori di inizializzazione e libera l’attesa nel blocco `finally`. `finish_speech_stream` controlla l’arresto durante l’attesa; `begin_speech_stream` rifiuta un nuovo stream se il worker precedente non è ancora terminato.
+- `main._parse_model_tool_call` valida la struttura degli argomenti ricevuti dal modello; `_dispatch_model_call` restituisce un errore strutturato senza eseguire chiamate malformate.
 
 ## Flusso principale
 

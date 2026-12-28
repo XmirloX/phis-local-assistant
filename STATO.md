@@ -25,6 +25,7 @@ L’accesso a nuove cartelle, tipi di documento, rete o azioni di sistema richie
 - `analyze_metrics.py` mostra anche il P95 interpolato per fase, oltre a mediana e massimo. Per confronti attendibili servono campioni omogenei e sessioni separate a caldo e a freddo.
 - Il tuning dei nuovi esperimenti confronta solo turni con lo stesso ingresso, percorso, uso dello schermo e tipo di latenza. Se mancano turni comparabili attende altri campioni. Gli esperimenti già avviati mantengono il comportamento precedente. Non distingue ancora sessioni a caldo e a freddo.
 - Il worker vocale libera i chiamanti anche se lo stack audio non si avvia. L’arresto interrompe l’attesa del parlato; un worker ancora attivo impedisce l’avvio di un secondo stream. Il caso è verificato con errori simulati.
+- Le chiamate agli strumenti con argomenti JSON malformati o non oggetto vengono rifiutate prima del dispatcher. Il modello riceve un errore strutturato e può correggere gli argomenti. Verifica con dispatcher simulato.
 - Restano in corso la valutazione comparabile di latenza e comprensione, e da affrontare le successive priorità della tabella.
 
 ## Correzioni dopo l’audit

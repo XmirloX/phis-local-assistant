@@ -15,6 +15,8 @@ sono rari.
 In caso di errore di inizializzazione audio, il worker segnala il problema e
 rilascia l’attesa del turno. Un worker che non si arresta impedisce un nuovo
 stream fino alla sua terminazione.
+Le chiamate agli strumenti con argomenti JSON non validi vengono rifiutate
+prima dell’esecuzione.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 

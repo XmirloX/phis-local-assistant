@@ -1569,6 +1569,32 @@ def _run_catalog_action(
     return direct_answer(error)
 
 
+def _parse_model_tool_call(call: Any) -> tuple[str, dict[str, Any] | None]:
+    """Reject malformed model arguments before any tool can execute."""
+    if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+        return "", None
+    function = call["function"]
+    name = function.get("name")
+    if not isinstance(name, str) or not name:
+        return "", None
+    arguments = function.get("arguments", {})
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return name, None
+    return name, arguments if isinstance(arguments, dict) else None
+
+
+def _dispatch_model_call(call: Any, confirm: Any) -> tools.ToolResult:
+    name, arguments = _parse_model_tool_call(call)
+    if not name or arguments is None:
+        return tools.ToolResult(status="error", error_code="INVALID_ARGS", tool=name,
+                                details="Chiamata strumento non valida. Correggi nome e argomenti.",
+                                retryable=True)
+    return tools.dispatch_tool_structured(name, arguments, confirm)
+
+
 def _answer(
     command: str,
     history: list[dict[str, Any]],
@@ -1800,19 +1826,12 @@ def _answer(
             calls += 1
             if calls > config.MAX_TOOL_CALLS_PER_TURN:
                 return "Limite di strumenti per turno raggiunto.", False
-            fn = call.get("function", {})
-            name, arguments = fn.get("name", ""), fn.get("arguments", {})
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except json.JSONDecodeError:
-                    arguments = {}
+            name, arguments = _parse_model_tool_call(call)
             args_preview = json.dumps(arguments, ensure_ascii=False)[:300]
             print(f"PHIS_TOOL | {config.log_line(name)} {args_preview}", flush=True)
             print(f"PHIS_STATUS:EXECUTING | {config.log_line(name)}", flush=True)
-            tool_result = tools.dispatch_tool_structured(
-                name, arguments,
-                lambda level, preview: _request_confirmation(audio, level, preview))
+            tool_result = _dispatch_model_call(
+                call, lambda level, preview: _request_confirmation(audio, level, preview))
             eff_name = tool_result.tool or name
             result_text = tool_result.to_model_text()
             ok = (tool_result.ok and not result_text.startswith(
