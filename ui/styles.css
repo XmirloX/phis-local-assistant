@@ -763,3 +763,44 @@ body.reduce-motion .chat-messages { scroll-behavior: auto; }
   .msg-row { max-width: 92%; }
   .model-pill-select { max-width: 150px; }
 }
+
+/* Controlli e stati */
+.home-indicator { left: 0; top: 0; }
+.new-chat-btn {
+  margin-left: 8px; padding: 6px 12px; border: 1px solid var(--border-strong);
+  border-radius: 9px; background: transparent; color: var(--text-muted); white-space: nowrap;
+}
+.new-chat-btn:hover { background: var(--accent-soft); color: var(--text-main); }
+.status-orb.orb-ready::after, .status-orb.orb-confirmation::after {
+  content: ""; position: absolute; inset: -5px; border: 1px solid var(--success);
+  border-radius: 50%; animation: orb-ring 1.8s ease-out infinite;
+}
+.status-orb.orb-confirmation::after { border-color: var(--warn); }
+.confirmation-panel { border-left: 4px solid var(--warn); background: rgba(245,158,11,.09); }
+.confirmation-panel.critical { border-left-color: var(--danger); background: rgba(239,68,68,.10); }
+.confirmation-panel.critical #confirmAction { background: #b91c1c; }
+#btnSendChat { min-width: 116px; }
+.sidebar-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sidebar-link-btn { min-width: 0; }
+.main-area { min-width: 0; }
+.msg-bubble h1, .msg-bubble h2, .msg-bubble h3, .msg-bubble h4 {
+  font-size: 1.12em; font-weight: 700; margin: .45em 0 .25em;
+}
+.msg-bubble p { white-space: pre-line; }
+.screen-chip, .confirmation-panel, .chat-bottom {
+  opacity: 1; visibility: visible;
+  transition: opacity .18s ease, max-height .18s ease, padding .18s ease,
+              margin .18s ease, visibility .18s;
+}
+.screen-chip { max-height: 48px; }
+.confirmation-panel { max-height: 260px; overflow: auto; }
+.chat-bottom { max-height: 44px; }
+.screen-chip[hidden], .confirmation-panel[hidden], .chat-bottom[hidden] {
+  visibility: hidden; opacity: 0; pointer-events: none; max-height: 0;
+  padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-width: 0;
+}
+.screen-chip[hidden], .confirmation-panel[hidden] { display: flex !important; }
+.chat-bottom[hidden] { display: block !important; }
+@media (max-width: 850px) {
+  .sidebar-links { grid-template-columns: 1fr; }
+}

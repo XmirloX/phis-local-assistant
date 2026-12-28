@@ -7,18 +7,27 @@
     for (let i = 0; i < lines.length;) {
       const line = lines[i];
       const fence = line.match(/^\s*```([\w+-]*)\s*$/);
+      const heading = line.match(/^(#{1,4})\s+(.+)$/);
       if (fence) {
         const code = []; i++;
         while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++]);
         if (i < lines.length) i++;
         out.push({ type: "code", lang: fence[1], text: code.join("\n") });
-      } else if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
+      } else if (/^\s*([-*]|\d+\.)\s+\S/.test(line)) {
         const ordered = /^\s*\d+\./.test(line), items = [];
         const re = ordered ? /^\s*\d+\.\s+(.+)$/ : /^\s*[-*]\s+(.+)$/;
         while (i < lines.length && re.test(lines[i])) items.push(lines[i++].match(re)[1]);
         out.push({ type: ordered ? "ol" : "ul", items });
+      } else if (heading) {
+        out.push({ type: "heading", level: heading[1].length, text: heading[2] }); i++;
+      } else if (line.trim()) {
+        const paragraph = [line]; i++;
+        while (i < lines.length && lines[i].trim() &&
+          !/^\s*(?:```|[-*]\s|\d+\.\s)/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i])) {
+          paragraph.push(lines[i++]);
+        }
+        out.push({ type: "text", text: paragraph.join("\n") });
       } else {
-        if (line.trim()) out.push({ type: "text", text: line.replace(/^#{1,4}\s+/, "") });
         i++;
       }
     }
@@ -54,7 +63,8 @@
         b.items.forEach(item => { const li = doc.createElement("li"); inline(li, item, doc); list.appendChild(li); });
         el.appendChild(list);
       } else {
-        const p = doc.createElement("p"); inline(p, b.text, doc); el.appendChild(p);
+        const p = doc.createElement(b.type === "heading" ? "h" + b.level : "p");
+        inline(p, b.text, doc); el.appendChild(p);
       }
     });
   }

@@ -99,7 +99,7 @@
         <span class="home-indicator" id="homeIndicator" aria-hidden="true"></span>
         <button class="home-tab active" data-hometab="chat">Conversazione</button>
         <button class="home-tab" data-hometab="log">Registro tecnico</button>
-        <button class="ctx-warn-btn" id="btnNewChat" type="button">Nuova chat</button>
+        <button class="new-chat-btn" id="btnNewChat" type="button">Nuova chat</button>
         <label class="mic-switch"><span>Microfono</span><input type="checkbox" id="micSwitch" checked><i></i></label>
       </div>
 
@@ -114,7 +114,7 @@
 
       <div class="ctx-warn" id="ctxWarn" hidden>
         <span class="ctx-warn-text">Contesto quasi pieno (<span id="ctxWarnPct">0</span>%): Phis potrebbe dimenticare i primi messaggi.</span>
-        <button class="ctx-warn-close" id="btnCtxWarnClose" type="button" title="Chiudi">×</button>
+        <button class="ctx-warn-close" id="btnCtxWarnClose" type="button" title="Chiudi" aria-label="Chiudi avviso contesto">×</button>
       </div>
 
       <div class="input-dock" id="inputDock">
@@ -124,10 +124,10 @@
             <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
           </svg>
           <span class="screen-chip-label" id="screenChipLabel"></span>
-          <button class="screen-chip-close" id="screenChipClose" type="button" title="Rimuovi contesto">×</button>
+          <button class="screen-chip-close" id="screenChipClose" type="button" title="Rimuovi contesto" aria-label="Rimuovi contesto schermo">×</button>
         </div>
         <form class="input-bar" id="chatForm">
-          <button type="button" class="screen-btn" id="btnScreen" title="Leggi il contenuto della finestra che stavi usando (selezione o OCR)">
+          <button type="button" class="screen-btn" id="btnScreen" aria-label="Leggi schermo" title="Leggi il contenuto della finestra che stavi usando (selezione o OCR)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
             </svg>
@@ -305,7 +305,7 @@
               <small>Premendo X Phis resta attivo in background con il Mini-Phis</small>
             </div>
             <div class="form-control">
-              <label class="switch"><input type="checkbox" id="setTray"><i></i></label>
+              <label class="switch"><input type="checkbox" id="setTray" aria-label="Chiudi nella barra di sistema"><i></i></label>
             </div>
           </div>
 
@@ -412,7 +412,7 @@
               <small>Blocca ogni nuova scrittura nel profilo («congela l'apprendimento» per voce)</small>
             </div>
             <div class="form-control">
-              <label class="switch"><input type="checkbox" id="memFrozen"><i></i></label>
+              <label class="switch"><input type="checkbox" id="memFrozen" aria-label="Congela apprendimento"><i></i></label>
             </div>
           </div>
           <div class="form-row">
@@ -435,7 +435,7 @@
               <small>Blocca ogni nuovo esperimento («congela il tuning» per voce)</small>
             </div>
             <div class="form-control">
-              <label class="switch"><input type="checkbox" id="tuneFrozen"><i></i></label>
+              <label class="switch"><input type="checkbox" id="tuneFrozen" aria-label="Congela tuning"><i></i></label>
             </div>
           </div>
           <div class="form-row">
@@ -461,7 +461,7 @@
 <dialog class="modal-card" id="screenModal" aria-labelledby="screenModalTitle">
     <div class="modal-head">
       <span class="modal-title" id="screenModalTitle">Contesto schermo allegato</span>
-      <button class="modal-close" id="screenModalClose" type="button" title="Chiudi">×</button>
+      <button class="modal-close" id="screenModalClose" type="button" title="Chiudi" aria-label="Chiudi anteprima schermo">×</button>
     </div>
     <div class="modal-meta" id="screenModalMeta"></div>
     <pre class="modal-text" id="screenModalText"></pre>

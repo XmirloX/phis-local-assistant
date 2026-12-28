@@ -29,12 +29,14 @@ const state = {
   realPromptTokens: null,
   ctxDismissed: false,
   sending: false,
+  awaitingTurn: false,
   turnId: null,
   confirmation: null,
   homeTab: "chat",
   discardTurn: null,
   settingsSnapshot: null,
 };
+let pendingTurnTimer = null;
 
 /* ================= toast ================= */
 let toastTimer = null;
@@ -56,6 +58,13 @@ function initNav() {
   };
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (btn.dataset.tab !== "settings" && state.settingsSnapshot &&
+          $("setMotion").checked !== !!state.settings.reduce_motion) {
+        $("setMotion").checked = !!state.settings.reduce_motion;
+        document.body.classList.toggle("reduce-motion", $("setMotion").checked);
+        if (state.api) state.api.preview_motion($("setMotion").checked);
+        markSettingsDirty();
+      }
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       ["home", "settings", "info", "memory"].forEach((p) => $("page-" + p).classList.toggle("active", p === btn.dataset.tab));
@@ -69,8 +78,9 @@ function initNav() {
 function initHomeTabs() {
   const move = btn => {
     const indicator = $("homeIndicator");
-    indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
+    indicator.style.transform = `translate(${btn.offsetLeft}px, ${btn.offsetTop}px)`;
     indicator.style.width = `${btn.offsetWidth}px`;
+    indicator.style.height = `${btn.offsetHeight}px`;
   };
   move(document.querySelector(".home-tab.active"));
   window.addEventListener("resize", () => move(document.querySelector(".home-tab.active")));
@@ -209,6 +219,18 @@ function formatAnswer(bubble, text) {
   btn.className = "copy-answer"; btn.textContent = "Copia risposta";
   btn.addEventListener("click", () => copyText(text)); bubble.appendChild(btn);
 }
+function finalizeStream(bubble, text) {
+  const before = bubble.getBoundingClientRect().height;
+  bubble.classList.remove("streaming");
+  formatAnswer(bubble, text);
+  const after = bubble.getBoundingClientRect().height;
+  const reduced = document.body.classList.contains("reduce-motion") ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced && before && after && Math.abs(before - after) > 2 && bubble.animate) {
+    bubble.animate([{ height: before + "px", overflow: "hidden" },
+      { height: after + "px", overflow: "hidden" }], { duration: 180, easing: "ease-out" });
+  }
+}
 
 function showTyping() {
   if (state.typingEl || state.streamOpen) return;
@@ -245,8 +267,7 @@ function chatMessage(role, text) {
   removeTyping();
   if (role === "assistant" && state.streamOpen) {
     if (state.streamBubble) {
-      state.streamBubble.classList.remove("streaming");
-      formatAnswer(state.streamBubble, text);
+      finalizeStream(state.streamBubble, text);
     }
     state.streamOpen = false;
     state.streamBubble = null;
@@ -367,7 +388,9 @@ function onEvent(ev) {
     case "log_clear": { const p = $("logPanel"); if (p) p.textContent = ""; logChars = 0; break; }
     case "screen_context":
       if (ev.busy) break;
+      $("btnScreen").disabled = false;
       $("btnScreen").classList.remove("busy");
+      if (ev.cancelled) break;
       state.screenInfo = ev.ok ? ev : null;
       if (ev.ok) {
         setScreenChip(true, ev.label || "Contesto schermo");
@@ -400,7 +423,10 @@ function onEvent(ev) {
       if (["error", "stopped", "ready", "chat", "chat_done"].includes(ev.key)) removeTyping();
       break;
     case "footer": setFooter(ev); setSidebarMic(state.micEnabled, false); break;
-    case "process": setRunning(!!ev.running); break;
+    case "process":
+      setRunning(!!ev.running);
+      if (!ev.running) { state.awaitingTurn = false; clearTimeout(pendingTurnTimer); }
+      break;
     case "mic_state":
       state.micEnabled = !!ev.enabled;
       $("micSwitch").checked = state.micEnabled;
@@ -430,11 +456,13 @@ function resetStreamBubble() {
 }
 function setTurn(ev) {
   const btn = $("btnSendChat");
-  if (ev.state === "start") state.turnId = ev.id;
+  if (ev.state === "start") {
+    state.turnId = ev.id; state.awaitingTurn = false; clearTimeout(pendingTurnTimer);
+  }
   else if (ev.id === state.turnId) {
     if (ev.cancelled && state.streamOpen && state.streamBubble) {
       const text = state.streamBubble.textContent;
-      state.streamBubble.classList.remove("streaming"); formatAnswer(state.streamBubble, text);
+      finalizeStream(state.streamBubble, text);
       state.streamOpen = false; state.streamBubble = null;
     }
     state.turnId = null; removeTyping();
@@ -448,8 +476,16 @@ function showConfirmation(ev) {
   if (ev.state === "closed" && ev.id && state.confirmation && ev.id !== state.confirmation.id) return;
   state.confirmation = ev.state === "open" ? ev : null;
   $("confirmationPanel").hidden = !state.confirmation;
+  $("confirmationPanel").classList.toggle("critical", !!state.confirmation && ev.level === 3);
   if (state.confirmation) $("confirmationText").textContent =
     `${ev.level === 3 ? `Conferma critica ${ev.step}/2 · ` : "Conferma azione · "}${ev.preview}`;
+}
+function isConfirmationReply(text) {
+  const value = text.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const allowed = state.confirmation && state.confirmation.level === 3
+    ? [state.confirmation.step === 2 ? "confermo eliminazione" : "confermo azione critica", "no", "annulla", "stop"]
+    : ["si", "confermo", "procedi", "ok", "si confermo", "no", "annulla", "stop", "non confermo"];
+  return allowed.includes(value);
 }
 async function replyConfirmation(approved) {
   if (!state.confirmation) return;
@@ -725,12 +761,16 @@ function openScreenModal() {
   $("screenModal").showModal();
   $("screenModalClose").focus();
 }
-function closeScreenModal() { $("screenModal").close(); $("screenChip").focus(); }
+function closeScreenModal() { $("screenModal").close(); }
 function bindScreenChip() {
   $("btnScreen").addEventListener("click", () => {
     const btn = $("btnScreen");
+    if (btn.disabled) return;
+    btn.disabled = true;
     btn.classList.add("busy");
-    state.api.capture_screen($("chatInput").value || "");
+    Promise.resolve(state.api.capture_screen($("chatInput").value || "")).catch(() => {
+      btn.disabled = false; btn.classList.remove("busy"); showToast("Cattura non riuscita", "err");
+    });
   });
   $("screenChip").addEventListener("click", (e) => {
     if (e.target.closest("#screenChipClose")) return;
@@ -749,8 +789,9 @@ function bindScreenChip() {
   $("screenModal").addEventListener("click", (e) => {
     if (e.target === $("screenModal")) closeScreenModal();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("screenModal").open) closeScreenModal();
+  $("screenModal").addEventListener("close", () => {
+    if (!$("screenChip").hidden) $("screenChip").focus();
+    else $("btnScreen").focus();
   });
 }
 
@@ -928,15 +969,21 @@ async function loadTuning() {
 async function sendChat() {
   const input = $("chatInput");
   const text = input.value.trim();
-  if (!text || state.sending) return;
+  const reply = !!state.confirmation && isConfirmationReply(text);
+  if (!text || state.sending || state.awaitingTurn || (state.turnId && !reply)) return;
   state.sending = true;
-  const attach = state.screenAttached;
+  if (!state.turnId) state.awaitingTurn = true;
+  const attach = !reply && state.screenAttached;
   try {
     const ok = await state.api.send_chat(text, attach);
     if (ok) {
       if (input.value.trim() === text) { input.value = ""; resizeChatInput(); }
-    } else showToast("Messaggio non inviato. Puoi riprovare.", "err");
-  } catch (_) { showToast("Messaggio non inviato. Puoi riprovare.", "err"); }
+      if (state.awaitingTurn) {
+        clearTimeout(pendingTurnTimer);
+        pendingTurnTimer = setTimeout(() => { state.awaitingTurn = false; }, 30000);
+      }
+    } else { state.awaitingTurn = false; showToast("Messaggio non inviato. Puoi riprovare.", "err"); }
+  } catch (_) { state.awaitingTurn = false; showToast("Messaggio non inviato. Puoi riprovare.", "err"); }
   finally { state.sending = false; }
 }
 function resizeChatInput() {
@@ -959,7 +1006,10 @@ async function init() {
   $("btnChatBottom").addEventListener("click", () => { scrollToBottom(true); $("btnChatBottom").hidden = true; });
   $("chatInput").addEventListener("input", resizeChatInput);
   $("chatInput").addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!state.turnId || state.confirmation) sendChat();
+    }
   });
   $("logPanel").addEventListener("scroll", () => {
     const el = $("logPanel");
@@ -1068,6 +1118,9 @@ function bindUi() {
   $("page-settings").addEventListener("change", () => {
     document.body.classList.toggle("reduce-motion", $("setMotion").checked);
     markSettingsDirty();
+  });
+  $("setMotion").addEventListener("change", () => {
+    if (state.api) state.api.preview_motion($("setMotion").checked);
   });
   $("btnNewChat").addEventListener("click", () => {
     state.discardTurn = state.turnId; state.api.new_chat();

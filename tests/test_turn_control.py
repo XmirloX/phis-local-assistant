@@ -102,6 +102,24 @@ class TurnControlTests(unittest.TestCase):
         api._process_chat_line('PHIS_CONFIRM | {"state":"closed","id":"old"}')
         self.assertEqual(api._confirmation["id"], "new")
 
+    def test_mini_geometry_repairs_legacy_closed_height(self):
+        api = launcher_web.Api.__new__(launcher_web.Api)
+        path = self.directory / "mini-geometry.json"
+        with patch.object(launcher_web.Api, "_MINI_GEOMETRY_FILE", path):
+            path.write_text(json.dumps({"w": 380, "h": 100, "x": 0, "y": 0}), encoding="utf-8")
+            self.assertEqual(api._load_mini_geometry(),
+                             {"w": 440, "h": 56, "expanded_h": 260, "x": 0, "y": 0})
+
+    def test_mini_geometry_keeps_expanded_size_separate(self):
+        api = launcher_web.Api.__new__(launcher_web.Api)
+        api._mini_window = Mock(return_value=Mock(x=0, y=12))
+        path = self.directory / "mini-geometry.json"
+        with patch.object(launcher_web.Api, "_MINI_GEOMETRY_FILE", path), \
+                patch.object(config, "RUNTIME_DIR", self.directory):
+            api._save_mini_geometry(540, 56, 410)
+            self.assertEqual(api._load_mini_geometry(),
+                             {"w": 540, "h": 56, "expanded_h": 410, "x": 0, "y": 12})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -62,6 +62,8 @@ class Api:
         self._control_lock = threading.RLock()
         self._turn_id = None
         self._confirmation = None
+        self._last_user_message = ""
+        self._last_assistant_message = ""
         self._reset_ack_pending = False
         self._hotkey_state = None
         self._screen_share = False
@@ -84,6 +86,7 @@ class Api:
         self._calibration_running = False
         self._ollama_models: list[str] = []
         self._ollama_online: bool | None = None
+        self._motion_preview = bool(config.USER_SETTINGS.get("reduce_motion", False))
         self._prompt_overhead: int | None = None
         self._calibration_snapshot: dict | None = None
         self._calibration_noise = None
@@ -200,6 +203,10 @@ class Api:
             "prompt_overhead": self._prompt_overhead_tokens(),
             "hotkey_status": self._hotkey_state,
             "screen_share": self._screen_share,
+            "mini_geometry": self._load_mini_geometry(),
+            "motion_preview": self._motion_preview,
+            "last_user_message": self._last_user_message,
+            "last_assistant_message": self._last_assistant_message,
             "screen_context": (self._pending_screen and {
                 k: self._pending_screen.get(k) for k in (
                     "label", "source", "text", "window_title", "process", "self_window")}),
@@ -317,7 +324,13 @@ class Api:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return {"ok": False, "error": str(exc)}
         self._saved_audio_device_key = str(saved["audio_device"])
+        self.preview_motion(bool(saved["reduce_motion"]))
         return {"ok": True, "settings": dict(saved)}
+
+    def preview_motion(self, enabled: bool) -> None:
+        """Preview motion in both windows without writing preferences."""
+        self._motion_preview = bool(enabled)
+        self._emit({"type": "motion_preview", "enabled": bool(enabled)})
 
     # -- memoria utente (data/ : profile.json, events.jsonl, modifiche) --
     def get_memory(self) -> dict:
@@ -378,6 +391,7 @@ class Api:
             else:
                 config.MIC_LOCK_FILE.touch()
             self._mic_enabled = enabled
+            self._emit({"type": "mic_state", "enabled": enabled})
             return True
         except OSError as exc:
             self._emit({"type": "notify", "level": "error",
@@ -547,6 +561,7 @@ class Api:
                 self._reset_ack_pending = False
                 self._emit({"type": "notify", "level": "error", "text": "Nuova chat non avviata."})
                 return
+        self._last_user_message = self._last_assistant_message = ""
         self._emit({"type": "chat_reset"})
         self._emit({"type": "log_clear"})
         self._emit({"type": "screen_clear"})
@@ -583,6 +598,7 @@ class Api:
                 self._screen_busy = False
                 if generation != self._screen_generation:
                     self._emit({"type": "screen_analysis", "state": "idle", "mode": "none"})
+                    self._emit({"type": "screen_context", "ok": False, "cancelled": True})
                     return
                 ok = bool(result.get("ok"))
                 image = result.pop("_image", None)
@@ -647,7 +663,7 @@ class Api:
 
     # -- Mini-Phis galleggiante ------------------------------------------
     _MINI_GEOMETRY_FILE = config.RUNTIME_DIR / "mini-geometry.json"
-    _MINI_DEFAULT_SIZE = (460, 58)  # finestra = esattamente la barra (padding 0)
+    _MINI_DEFAULT_SIZE = (540, 56)
 
     def _mini_window(self):
         return self._holder.get("mini") if self._holder is not None else None
@@ -656,19 +672,23 @@ class Api:
         try:
             data = json.loads(self._MINI_GEOMETRY_FILE.read_text(encoding="utf-8"))
             w = int(data.get("w", 0)); h = int(data.get("h", 0))
-            if 300 <= w <= 1600 and 50 <= h <= 900:
-                return {"w": w, "h": h, "x": int(data.get("x", -1)), "y": int(data.get("y", -1))}
+            if 300 <= w <= 1600:
+                # Legacy heights at or below 100 belonged to the closed bar.
+                expanded = int(data.get("expanded_h", h if h > 120 else 260))
+                return {"w": max(440, w), "h": 56, "expanded_h": max(160, min(900, expanded)),
+                        "x": int(data.get("x", -1)), "y": int(data.get("y", -1))}
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
         return {}
 
-    def _save_mini_geometry(self, width: int, height: int) -> None:
+    def _save_mini_geometry(self, width: int, height: int, expanded_height=None) -> None:
         window = self._mini_window()
         try:
             config.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-            payload = {"w": int(width), "h": int(height),
-                       "x": int(getattr(window, "x", -1) or -1),
-                       "y": int(getattr(window, "y", -1) or -1)}
+            payload = {"w": max(440, min(1600, int(width))), "h": 56,
+                       "expanded_h": max(160, min(900, int(expanded_height or 260))),
+                       "x": int(getattr(window, "x", -1) if getattr(window, "x", None) is not None else -1),
+                       "y": int(getattr(window, "y", -1) if getattr(window, "y", None) is not None else -1)}
             tmp = self._MINI_GEOMETRY_FILE.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload), encoding="utf-8")
             os.replace(tmp, self._MINI_GEOMETRY_FILE)
@@ -685,8 +705,14 @@ class Api:
             width=geo.get("w", self._MINI_DEFAULT_SIZE[0]),
             height=geo.get("h", self._MINI_DEFAULT_SIZE[1]),
             frameless=True, transparent=False, on_top=True, resizable=True,
-            background_color="#141b2d",
+            background_color="#0b1220",
         )
+        def focus_input():
+            try:
+                window.evaluate_js("window.__miniFocus && window.__miniFocus()")
+            except Exception:
+                pass
+        window.events.loaded += focus_input
         if geo.get("x", -1) >= 0 and geo.get("y", -1) >= 0:
             try:
                 window.move(geo["x"], geo["y"])
@@ -739,15 +765,15 @@ class Api:
             h = int(height)
         except (TypeError, ValueError):
             return
-        w = max(360, min(1600, w))
-        h = max(50, min(900, h))
+        w = max(440, min(1600, w))
+        h = max(56, min(900, h))
         try:
             window.resize(w, h)
         except Exception:
             pass
 
-    def mini_save_geometry(self, width: int, height: int) -> None:
-        self._save_mini_geometry(width, height)
+    def mini_save_geometry(self, width: int, height: int, expanded_height=None) -> None:
+        self._save_mini_geometry(width, height, expanded_height)
 
     def update_mini_hotkey(self, combo: str) -> dict:
         """Cambia la scorciatoia globale del Mini-Phis (js_api)."""
@@ -1121,6 +1147,7 @@ class Api:
                 pass
             return
         if line.startswith("PHIS_CHAT_RESET |"):
+            self._last_user_message = self._last_assistant_message = ""
             if self._reset_ack_pending:
                 self._reset_ack_pending = False
             else:
@@ -1133,6 +1160,10 @@ class Api:
             item = json.loads(line[len(prefix):])
             role, text = item.get("role"), item.get("text")
             if role in {"user", "assistant"} and isinstance(text, str) and text.strip():
+                if role == "user":
+                    self._last_user_message = text
+                else:
+                    self._last_assistant_message = text
                 self._emit({"type": "chat", "role": role, "text": text})
         except (json.JSONDecodeError, AttributeError, TypeError):
             self._emit({"type": "chat", "role": "system",
@@ -1661,7 +1692,7 @@ def main() -> None:
         str(INDEX_HTML),
         js_api=api,
         width=1240, height=800, min_size=(940, 620),
-        background_color="#0B0B1A",
+        background_color="#0b1220",
         text_select=True,
     )
     holder["window"] = window
