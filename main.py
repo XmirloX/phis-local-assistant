@@ -1829,7 +1829,10 @@ def _mic_mode_watcher(audio: AudioEngine) -> None:
                 print("PHIS_STATUS:CHATMODE | Modalita chat: microfono disattivato.", flush=True)
             else:
                 audio.unlock_microphone()
-                print(f"PHIS_STATUS:READY | Microfono attivato: pronuncia «{config.ASSISTANT_NAME}» per parlare.", flush=True)
+                if audio.wait_for_microphone():
+                    print(f"PHIS_STATUS:READY | Microfono attivato: pronuncia «{config.ASSISTANT_NAME}» per parlare.", flush=True)
+                else:
+                    print("PHIS_STATUS:ERROR | Microfono non disponibile.", flush=True)
         time.sleep(0.25)
 
 
@@ -1981,13 +1984,14 @@ def main() -> int:
     chat_only = (os.environ.get("PHIS_CHAT_ONLY", "").strip() == "1"
                  or config.MIC_LOCK_FILE.exists())
     audio = AudioEngine()
+    if chat_only:
+        audio.lock_microphone()
     try:
         audio.start()
     except Exception as exc:
         print(f"PHIS_STATUS:ERROR | Audio non avviato: {exc}", flush=True)
         return 2
     if chat_only:
-        audio.lock_microphone()
         config.MIC_LOCK_FILE.touch()
         print(f"PHIS_STATUS:CHATMODE | {config.ASSISTANT_NAME} in modalita chat: microfono disattivato.", flush=True)
     else:

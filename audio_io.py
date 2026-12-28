@@ -326,7 +326,7 @@ class AudioEngine:
         self._asr_thread.start()
         self._thread = threading.Thread(target=self._capture_loop, name="phis-audio", daemon=True)
         self._thread.start()
-        if not self._startup_ready.wait(timeout=30):
+        if not self._mic_locked.is_set() and not self._startup_ready.wait(timeout=30):
             self.stop()
             raise RuntimeError("Avvio audio scaduto: il microfono non è diventato pronto entro 30 secondi.")
         if self._startup_error:
@@ -369,6 +369,9 @@ class AudioEngine:
 
     def microphone_locked(self) -> bool:
         return self._mic_locked.is_set()
+
+    def wait_for_microphone(self, timeout: float = 30) -> bool:
+        return self._startup_ready.wait(timeout) and self._startup_error is None
 
     def _input_blocked(self) -> bool:
         return self._muted.is_set() or self._mic_locked.is_set()
@@ -609,6 +612,12 @@ class AudioEngine:
                     last_error = now
 
     def _capture_loop(self) -> None:
+        # Chat-only startup must not open the input device until it is enabled.
+        while self._mic_locked.is_set():
+            if self._stop.wait(0.1):
+                return
+        if self._stop.is_set():
+            return
         np, sd, torch = self._load_audio_stack()
         try:
             from silero_vad import load_silero_vad
