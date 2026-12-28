@@ -8,7 +8,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 import time
@@ -283,6 +282,24 @@ def _is_read_only_path(path: str | Path) -> bool:
     return False
 
 
+_WRITABLE_DOCUMENT_SUFFIXES = frozenset({".txt", ".csv"})
+_CONTROL_PATH_PARTS = frozenset({
+    ".runtime", ".git", ".github", ".vscode", "src", "scripts", "config",
+    "configs", "configuration", "policy", "policies",
+})
+_CONTROL_NAME = re.compile(
+    r"(?:^|[_. -])(?:config(?:uration)?|settings|policy|policies|security|"
+    r"requirements|agents|setup|manifest|credentials|secrets)(?:$|[_. -])", re.I)
+
+
+def _is_writable_document(path: Path) -> bool:
+    parts = tuple(_normalize_segment(part) for part in path.parts)
+    if ":" in path.name or any(part in _CONTROL_PATH_PARTS for part in parts):
+        return False
+    return (path.suffix.casefold() in _WRITABLE_DOCUMENT_SUFFIXES
+            and not _CONTROL_NAME.search(path.name))
+
+
 def _within_roots(path: str | Path, roots: tuple[Path, ...], *, write: bool = False) -> Path:
     raw = str(path or "").strip()
     if not raw:
@@ -301,6 +318,10 @@ def _within_roots(path: str | Path, roots: tuple[Path, ...], *, write: bool = Fa
         raise ToolError("Percorso bloccato dalle regole di sicurezza.", code="PERMISSION_DENIED")
     if write and (_is_read_only_path(raw) or _is_read_only_path(candidate)):
         raise ToolError("Scrittura non consentita: la cartella del progetto è in sola lettura.", code="PERMISSION_DENIED")
+    if write and not (_is_writable_document(_lexical_abs_path(raw))
+                      and _is_writable_document(candidate)):
+        raise ToolError("Scrittura consentita solo su documenti TXT o CSV non di controllo.",
+                        code="PERMISSION_DENIED")
     return candidate
 
 
@@ -1321,7 +1342,8 @@ def delete_path(path: str) -> str:
     if target.is_symlink() or target.is_file():
         target.unlink()
     elif target.is_dir():
-        shutil.rmtree(target)
+        raise ToolError("La rimozione ricorsiva di cartelle non è consentita.",
+                        code="PERMISSION_DENIED")
     return f"Percorso eliminato: {target}"
 
 
