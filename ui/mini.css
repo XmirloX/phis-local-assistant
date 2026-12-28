@@ -1,0 +1,164 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #141b2d !important;
+  overflow: hidden;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+body { display: flex; flex-direction: column; }
+
+/* ---------- barra compatta ---------- */
+.bar {
+  width: 100vw; height: 58px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 6px;
+  background: #1b2740;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  box-sizing: border-box;
+}
+.dot {
+  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; position: relative;
+  background: radial-gradient(circle at 35% 30%, #1e293b, #0b1220 70%);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  transition: border-color .25s ease, box-shadow .25s ease;
+}
+.dot img { width: 30px; height: 30px; border-radius: 50%; pointer-events: none; }
+.share-badge {
+  flex-shrink: 0; align-self: center;
+  font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  color: #fecaca; background: rgba(220, 38, 38, .22);
+  border: 1px solid rgba(239, 68, 68, .55); border-radius: 999px;
+  padding: 3px 8px; margin-right: 4px; cursor: default;
+  animation: share-pulse 1.6s ease-in-out infinite;
+}
+@keyframes share-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .35); }
+  50%      { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
+.analysis-badge {
+  flex-shrink: 0; align-self: center;
+  font-size: 9px; font-weight: 700; letter-spacing: .05em;
+  padding: 2px 7px; border-radius: 999px; border: 1px solid transparent;
+  animation: analysis-pulse 1.2s ease-in-out infinite; white-space: nowrap;
+}
+.analysis-badge.ocr { color: #7dd3fc; background: rgba(14,165,233,.16); border-color: rgba(56,189,248,.5); }
+.analysis-badge.vision { color: #c4b5fd; background: rgba(139,92,246,.18); border-color: rgba(167,139,250,.55); }
+.analysis-badge.busy { color: #fcd34d; background: rgba(245,158,11,.16); border-color: rgba(251,191,36,.5); }
+@keyframes analysis-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .5; }
+}
+.dot.active { border-color: rgba(59, 130, 246, 0.6); animation: ring-pulse 1.6s ease-out infinite; }
+.dot.busy { border-color: rgba(245, 158, 11, 0.6); animation: ring-pulse-amber 1.4s ease-out infinite; }
+@keyframes ring-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
+  70%  { box-shadow: 0 0 0 9px rgba(59, 130, 246, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+}
+@keyframes ring-pulse-amber {
+  0%   { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.4); }
+  70%  { box-shadow: 0 0 0 9px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+
+.mini-input {
+  flex: 1; min-width: 0; height: 38px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 11px;
+  color: #e2e8f0; font-size: 13px; padding: 0 12px; outline: none;
+  font-family: inherit;
+}
+.mini-input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.16); }
+.mini-input::placeholder { color: #475569; }
+
+.icon-btn, .send-btn {
+  height: 34px; border: none; border-radius: 10px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background .15s, color .15s, transform .1s;
+  flex-shrink: 0; font-family: inherit;
+}
+.icon-btn {
+  width: 34px; background: transparent; color: #94a3b8;
+}
+.icon-btn:hover { background: rgba(148, 163, 184, 0.12); color: #e2e8f0; }
+.icon-btn:active, .send-btn:active { transform: scale(.93); }
+.icon-btn svg { width: 17px; height: 17px; }
+.icon-btn.captured {
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35);
+}
+.icon-btn.busy { animation: btn-pulse 1s ease-in-out infinite; }
+@keyframes btn-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+.send-btn {
+  width: 40px; background: #3b82f6; color: #fff;
+}
+.send-btn:hover { background: #2563eb; }
+.send-btn svg { width: 17px; height: 17px; }
+
+/* ---------- card risposta (toast) ---------- */
+.card {
+  margin-top: 0; flex-shrink: 0;
+  width: 100vw;
+  background: #1b2740;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: none;
+  border-radius: 0;
+  display: flex; flex-direction: column;
+  max-height: 170px;
+  animation: card-in .18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.card[hidden] { display: none; }
+.card-meta {
+  padding: 7px 12px 0; font-size: 10.5px; color: #64748b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  padding-bottom: 6px; word-break: break-word;
+}
+.card-meta[hidden] { display: none; }
+.card-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 9px 12px; font-size: 12.5px; color: #cbd5e1; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word;
+  scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.25) transparent;
+}
+.card-body.typing { color: #64748b; font-style: italic; }
+.card-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  padding: 4px 8px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.card-btn {
+  background: none; border: none; color: #64748b; cursor: pointer;
+  font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 7px;
+  font-family: inherit;
+  transition: background .15s, color .15s;
+}
+.card-btn:hover { background: rgba(148, 163, 184, 0.12); color: #e2e8f0; }
+.card-btn.close { font-size: 15px; line-height: 1; padding: 2px 7px; }
+
+/* ---------- maniglia resize ---------- */
+.grip {
+  position: absolute; right: 2px; bottom: 2px;
+  width: 18px; height: 18px; cursor: nwse-resize;
+  opacity: .45; transition: opacity .15s;
+  touch-action: none;
+}
+.grip::after {
+  content: ""; position: absolute; right: 4px; bottom: 4px;
+  width: 8px; height: 8px;
+  border-right: 2px solid #94a3b8; border-bottom: 2px solid #94a3b8;
+  border-radius: 0 0 3px 0;
+}
+.grip:hover { opacity: .9; }

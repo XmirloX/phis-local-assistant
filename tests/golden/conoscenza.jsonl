@@ -1,0 +1,32 @@
+{"input": "Che cos'è un mutex?", "expect": "mutex"}
+{"input": "Cosa significa RAM?", "expect": "memoria"}
+{"input": "Spiegami cos'è il cloud computing", "expect": "cloud"}
+{"input": "Cosa sono i cookie su internet?", "expect": "cookie"}
+{"input": "Che cos'è un firewall?", "expect": "firewall"}
+{"input": "Spiegami la differenza tra TCP e UDP", "expect": "tcp"}
+{"input": "Cosa significa HTTPS?", "expect": "https"}
+{"input": "Che cos'è un browser?", "expect": "browser"}
+{"input": "Spiegami cos'è un algoritmo", "expect": "algoritmo"}
+{"input": "Cosa sono i dati in cloud?", "expect": "cloud"}
+{"input": "Che cos'è una rete neurale?", "expect": "neural"}
+{"input": "Spiegami cos'è l'intelligenza artificiale", "expect": "intelligenza"}
+{"input": "Cosa sono i pixel?", "expect": "pixel"}
+{"input": "Che cos'è un sistema operativo?", "expect": "sistema"}
+{"input": "Spiegami cos'è un database", "expect": "dati"}
+{"input": "Cosa sono le variabili in programmazione?", "expect": "variabil"}
+{"input": "Che cos'è un compilatore?", "expect": "compil"}
+{"input": "Spiegami cos'è un bug nel software", "expect": "bug"}
+{"input": "Cosa sono i backup?", "expect": "copia"}
+{"input": "Che cos'è una password forte?", "expect": "password"}
+{"input": "Spiegami cos'è il phishing", "expect": "phishing"}
+{"input": "Cosa sono i firewall domestici?", "expect": "firewall"}
+{"input": "Che cos'è un aggiornamento software?", "expect": "aggiorn"}
+{"input": "Spiegami cos'è la crittografia", "expect": "crittograf"}
+{"input": "Cosa sono i malware?", "expect": "malware"}
+{"input": "Che cos'è un server?", "expect": "server"}
+{"input": "Spiegami cos'è il Wi-Fi", "expect": "wi-fi"}
+{"input": "Cosa sono gli screenshot?", "expect": "scherm"}
+{"input": "Che cos'è un account utente?", "expect": "account"}
+{"input": "Spiegami cos'è la formattazione di un PC", "expect": "formatt"}
+{"input": "Cosa sono i permessi di un file?", "expect": "permess"}
+{"input": "Che cos'è il task manager?", "expect": "attività"}

@@ -1,0 +1,20 @@
+{"input": "Come si dice buongiorno in inglese?", "expect": "good"}
+{"input": "Qual è la capitale d'Italia?", "expect": "roma"}
+{"input": "Chi ha scritto la Divina Commedia?", "expect": "dante"}
+{"input": "Come si chiama il pianeta più vicino al sole?", "expect": "mercurio"}
+{"input": "Traduci 'grazie' in inglese", "expect": "thank"}
+{"input": "In che anno è atterrato l'uomo sulla luna?", "expect": "1969"}
+{"input": "Cosa significa la sigla CPU?", "expect": "processore"}
+{"input": "Come si dice arrivederci in inglese?", "expect": "goodbye"}
+{"input": "Qual è il più grande oceano del mondo?", "expect": "pacifico"}
+{"input": "Che cos'è una tastiera QWERTY?", "expect": "tastiera"}
+{"input": "Come si dice buongiorno in tedesco?", "expect": "guten"}
+{"input": "Qual è la capitale della Francia?", "expect": "parigi"}
+{"input": "Cosa significa PDF?", "expect": "documento"}
+{"input": "Come si dice 'per favore' in inglese?", "expect": "please"}
+{"input": "Qual è il monte più alto del mondo?", "expect": "everest"}
+{"input": "Che cos'è un portatile?", "expect": "computer"}
+{"input": "Come si dice 'buonasera' in inglese?", "expect": "good"}
+{"input": "Cosa sono i social network?", "expect": "social"}
+{"input": "Qual è il fiume più lungo del mondo?", "expect": "nilo"}
+{"input": "Come si dice 'mi chiamo' in inglese?", "expect": "name"}

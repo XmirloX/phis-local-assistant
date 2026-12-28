@@ -1,0 +1,47 @@
+{
+  "_commento": "Limiti fissi dei parametri regolabili dal tuning. Questo file NON viene mai modificato dal sistema: definisce solo min/max/step e i valori ammessi.",
+  "vad_threshold": {
+    "type": "float",
+    "min": 0.20,
+    "max": 0.75,
+    "step": 0.05,
+    "description": "Soglia VAD per il rilevamento della voce"
+  },
+  "input_gain": {
+    "type": "float",
+    "min": 0.50,
+    "max": 3.00,
+    "step": 0.10,
+    "description": "Guadagno digitale del microfono"
+  },
+  "followup_seconds": {
+    "type": "choice",
+    "choices": [60, 300, 600],
+    "description": "Timeout di ascolto dopo una risposta (secondi)"
+  },
+  "ollama_num_ctx": {
+    "type": "choice",
+    "choices": [4096, 8192],
+    "description": "num_ctx delle chiamate Ollama"
+  },
+  "whisper_prompt": {
+    "type": "choice",
+    "choices": ["default", "v2", "profile"],
+    "description": "initial_prompt di Whisper: default, vocabolario comandi (v2) o + lessico personale dal profilo (profile)",
+    "needs_golden": true
+  },
+  "whisper_model": {
+    "type": "choice",
+    "choices": ["base", "small"],
+    "description": "Modello Whisper (richiede riavvio del backend)",
+    "requires_restart": true,
+    "needs_golden": true
+  },
+  "ollama_model": {
+    "type": "choice",
+    "choices": ["llama3.2:latest", "qwen2.5-coder:3b"],
+    "description": "Modello Ollama (deve essere installato localmente; controllo /api/tags prima di provare)",
+    "needs_golden": true,
+    "requires_installed": true
+  }
+}

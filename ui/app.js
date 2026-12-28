@@ -1,0 +1,923 @@
+/* Phis · frontend pywebview — Vanilla JS (tema Gemini/blue-slate) */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const state = {
+  api: null,
+  settings: {},
+  running: false,
+  ready: false,
+  micEnabled: true,
+  chatSession: false,
+  models: [],
+  model: "",
+  deviceLabels: ["Predefinito Windows"],
+  deviceKeys: { "Predefinito Windows": "default" },
+  savedDeviceKey: "default",
+  streamOpen: false,
+  streamBubble: null,
+  typingEl: null,
+  chatNearBottom: true,
+  logNearBottom: true,
+  micTestBusy: false,
+  calBusy: false,
+  owner: "",
+  ownerName: "",
+  ownerOk: false,
+  contextLimit: 4096,
+  promptOverhead: 0,
+  realPromptTokens: null,
+  ctxDismissed: false,
+};
+
+/* ================= toast ================= */
+let toastTimer = null;
+function showToast(text, kind = "") {
+  const el = $("toast");
+  el.textContent = text;
+  el.className = "toast" + (kind ? " " + kind : "");
+  requestAnimationFrame(() => el.classList.add("show"));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
+}
+
+/* ================= navigazione ================= */
+function initNav() {
+  const indicator = $("navIndicator");
+  const move = (btn) => {
+    indicator.style.transform = `translateY(${parseInt(btn.dataset.index, 10) * 46}px)`;
+  };
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      ["home", "settings", "info", "memory"].forEach((p) => $("page-" + p).classList.toggle("active", p === btn.dataset.tab));
+      move(btn);
+      if (btn.dataset.tab === "memory") loadMemory();
+    });
+  });
+  move(document.querySelector(".nav-item.active"));
+}
+
+function initHomeTabs() {
+  document.querySelectorAll(".home-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.hometab;
+      document.querySelectorAll(".home-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      $("chatMessages").hidden = tab !== "chat";
+      $("logPanel").hidden = tab !== "log";
+      $("inputDock").hidden = tab !== "chat";
+      $("statusMetrics").style.display = tab === "chat" ? "" : "none";
+    });
+  });
+}
+
+/* ================= chat ================= */
+function isNearBottom() {
+  const el = $("chatMessages");
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+}
+function scrollToBottom(force = false) {
+  const el = $("chatMessages");
+  if (force || state.chatNearBottom || isNearBottom()) {
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    state.chatNearBottom = true;
+  }
+}
+function maybeScroll(role) {
+  if (role === "user" || state.chatNearBottom) scrollToBottom();
+}
+
+function getTimeNow() {
+  return new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+}
+
+function clearChat() {
+  $("chatMessages").innerHTML = "";
+  state.streamOpen = false;
+  state.streamBubble = null;
+  state.typingEl = null;
+  state.ctxDismissed = false;
+  state.realPromptTokens = null;
+  updateTokenEstimate();
+}
+
+/* ---- stima token di contesto (overhead + ultimi N messaggi, ~4 char/token) ---- */
+function historyLimit() {
+  return state.settings.response_mode === "fast" ? 6 : 8;
+}
+function updateTokenEstimate() {
+  const badge = $("tokenBadge");
+  if (!badge) return;
+  const rows = [...$("chatMessages").querySelectorAll(".msg-row.user, .msg-row.assistant")];
+  const recent = rows.slice(-historyLimit());
+  let chars = 0;
+  recent.forEach((row) => {
+    const bubble = row.querySelector(".msg-bubble");
+    if (bubble) chars += bubble.textContent.length;
+  });
+  const real = typeof state.realPromptTokens === "number";
+  const tokens = real ? state.realPromptTokens
+                      : (state.promptOverhead || 0) + Math.ceil(chars / 4) + recent.length * 4;
+  const limit = state.contextLimit || 4096;
+  const pct = Math.min(999, Math.round((tokens / limit) * 100));
+  state.ctxPct = pct;
+  badge.hidden = false;
+  badge.className = "token-badge " + (pct >= 85 ? "crit" : pct >= 70 ? "warn" : "ok");
+  $("tokenLabel").innerHTML =
+    `${real ? "" : "~"}${tokens.toLocaleString("it-IT")} / ${limit.toLocaleString("it-IT")} <span class="token-pct">${pct}%</span>`;
+  $("tokenFill").style.width = Math.min(100, pct) + "%";
+  const warn = $("ctxWarn");
+  if (pct >= 85 && !state.ctxDismissed) {
+    warn.hidden = false;
+    $("ctxWarnPct").textContent = pct;
+  } else if (pct < 85) {
+    warn.hidden = true;
+    state.ctxDismissed = false;
+  }
+}
+
+function addMsg(role, text) {
+  removeTyping();
+  const list = $("chatMessages");
+  const row = document.createElement("div");
+  row.className = `msg-row ${role}`;
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+  meta.textContent = `${role === "user" ? "TU" : "PHIS"} • ${getTimeNow()}`;
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+  bubble.textContent = text;
+  row.appendChild(meta);
+  row.appendChild(bubble);
+  list.appendChild(row);
+  if (role === "assistant") state.streamBubble = bubble;
+  return row;
+}
+
+function showTyping() {
+  if (state.typingEl || state.streamOpen) return;
+  const list = $("chatMessages");
+  const row = document.createElement("div");
+  row.className = "msg-row assistant";
+  row.innerHTML = `
+    <div class="msg-meta">PHIS • ${getTimeNow()}</div>
+    <div class="msg-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
+  list.appendChild(row);
+  state.typingEl = row;
+  scrollToBottom();
+}
+function removeTyping() {
+  if (state.typingEl) { state.typingEl.remove(); state.typingEl = null; }
+}
+
+function chatDelta(delta) {
+  removeTyping();
+  if (!state.streamOpen || !state.streamBubble) {
+    addMsg("assistant", "");
+    state.streamOpen = true;
+  }
+  state.streamBubble.textContent += delta;
+  maybeScroll("assistant");
+  updateTokenEstimate();
+}
+function chatReset() {
+  clearChat();
+}
+function chatMessage(role, text) {
+  removeTyping();
+  if (role === "assistant" && state.streamOpen) {
+    if (state.streamBubble) state.streamBubble.textContent = text;
+    state.streamOpen = false;
+    state.streamBubble = null;
+  } else {
+    addMsg(role, text);
+  }
+  maybeScroll(role);
+  updateTokenEstimate();
+}
+
+function appendLog(text) {
+  const el = $("logPanel");
+  if (!el) return;
+  el.textContent += text;
+  if (el.textContent.length > 400000) el.textContent = el.textContent.slice(-300000);
+  if (state.logNearBottom) el.scrollTop = el.scrollHeight;
+}
+
+/* ================= stato / UI ================= */
+const ORB_COLORS = new Set(["green", "blue", "amber", "red", "accent", "muted"]);
+function setStatus(title, detail, color) {
+  $("statusTitle").textContent = title;
+  $("statusSubtitle").textContent = detail;
+  const orb = $("statusOrb");
+  orb.className = "status-orb" + (ORB_COLORS.has(color) && color !== "muted" ? " " + color : "");
+  state.lastColor = color || "muted";
+}
+function setRunning(running) {
+  state.running = running;
+  const btn = $("micBtn");
+  btn.classList.toggle("listening", running);
+  $("micBtnLabel").textContent = running ? "Ferma ascolto" : "Avvia ascolto";
+  $("btnMicTest").disabled = running || state.micTestBusy || state.calBusy;
+  $("btnCalibrate").disabled = running || state.calBusy || state.micTestBusy;
+}
+function setSidebarMic(enabled, busy) {
+  const dot = $("sidebarMicDot");
+  const txt = $("sidebarMicText");
+  if (busy) { dot.className = "dot-mini warn"; txt.textContent = "Avvio…"; return; }
+  if (enabled) { dot.className = "dot-mini"; txt.textContent = state.running ? "In ascolto" : "Mic pronto"; }
+  else { dot.className = "dot-mini off"; txt.textContent = "Solo chat"; }
+}
+function setFooter(f) {
+  if (!f) return;
+  const parts = [`MIC ${f.mic}`, `SESSIONE ${followupMinutes()} MIN`, "CONFERME ATTIVE"];
+  const engines = [];
+  if (f.whisper) engines.push(`WHISPER CPU ${f.whisper}`);
+  if (f.ollama) engines.push(`OLLAMA ${f.ollama}`);
+  if (f.piper) engines.push(`PIPER ${f.piper}`);
+  $("statusEngine").textContent = parts.join(" • ") + (engines.length ? "  |  " + engines.join(" • ") : "");
+  const m = f.metrics || {};
+  const mt = [];
+  if (m.asr !== "—") mt.push(`ASR ${m.asr}s`);
+  if (m.ollama !== "—") mt.push(`Ollama ${m.ollama}s`);
+  if (m.tts !== "—") mt.push(`Piper ${m.tts}s`);
+  if (m.turn !== "—") mt.push(`turno ${m.turn}s`);
+  $("statusMetrics").textContent = mt.length ? "ULTIMI TEMPI • " + mt.join(" | ") : "ULTIMI TEMPI";
+}
+function followupMinutes() {
+  const s = state.settings.followup_seconds;
+  return s === 60 ? 1 : s === 600 ? 10 : 5;
+}
+function setDeviceLabel(text, warn = false) {
+  const el = $("deviceLabel");
+  el.textContent = text;
+  el.style.color = warn ? "var(--warn)" : "";
+}
+
+/* ================= eventi backend ================= */
+let analysisTimer = null;
+function onScreenAnalysis(ev) {
+  const badge = $("analysisBadge");
+  if (!badge) return;
+  clearTimeout(analysisTimer);
+  if (!ev || ev.state === "idle") {
+    badge.hidden = true;
+    badge.className = "analysis-badge";
+    return;
+  }
+  if (ev.state === "start") {
+    badge.hidden = false;
+    badge.className = "analysis-badge busy";
+    badge.textContent = "Analisi schermo…";
+    return;
+  }
+  const mode = ev.mode;
+  if (mode === "ocr" || mode === "vision") {
+    badge.hidden = false;
+    badge.className = "analysis-badge " + mode;
+    const target = ev.target ? " · " + ev.target : "";
+    badge.textContent = (mode === "ocr" ? "OCR attivo" : "Vision attiva") + target;
+    analysisTimer = setTimeout(() => {
+      badge.hidden = true;
+      badge.className = "analysis-badge";
+    }, 2200);
+  } else {
+    badge.hidden = true;
+    badge.className = "analysis-badge";
+  }
+}
+
+function onEvent(ev) {
+  switch (ev.type) {
+    case "log": appendLog(ev.text); break;
+    case "log_clear": { const p = $("logPanel"); if (p) p.textContent = ""; break; }
+    case "screen_context":
+      $("btnScreen").classList.remove("busy");
+      state.screenInfo = ev.ok ? ev : null;
+      if (ev.ok) {
+        setScreenChip(true, ev.label || "Contesto schermo");
+        showToast("Contesto schermo pronto: verrà allegato al prossimo messaggio", "");
+      } else if (!ev.busy) {
+        showToast("Lettura schermo non riuscita: " + (ev.error || "errore"), "err");
+      }
+      break;
+    case "screen_clear": setScreenChip(false); state.screenInfo = null; break;
+    case "screen_analysis": onScreenAnalysis(ev); break;
+    case "hotkey_status":
+      setHotkeyBadge(ev);
+      break;
+    case "chat": chatMessage(ev.role, ev.text); break;
+    case "chat_delta": chatDelta(ev.text); break;
+    case "chat_reset": chatReset(); break;
+    case "tokens":
+      if (typeof ev.prompt === "number") {
+        state.realPromptTokens = ev.prompt;
+        updateTokenEstimate();
+      }
+      break;
+    case "status":
+      setStatus(ev.title, ev.detail, ev.color || "muted");
+      if (ev.key === "processing" || ev.key === "executing") showTyping();
+      if (["error", "stopped", "ready", "chat", "chat_done"].includes(ev.key)) removeTyping();
+      break;
+    case "footer": setFooter(ev); setSidebarMic(state.micEnabled, false); break;
+    case "process": setRunning(!!ev.running); break;
+    case "mic_state":
+      state.micEnabled = !!ev.enabled;
+      $("micSwitch").checked = state.micEnabled;
+      setSidebarMic(state.micEnabled, false);
+      break;
+    case "models": fillModels(ev.names || [], ev.selected || ""); break;
+    case "model_saved": if (ev.model) selectModel(ev.model, true); break;
+    case "audio_devices": fillDevices(ev.labels || [], ev.keys || {}, ev.saved_key || "default", ev.error || ""); break;
+    case "device_fallback": setDeviceLabel("Predefinito Windows · fallback", true); break;
+    case "mic_test": onMicTest(ev); break;
+    case "calibration": onCalibration(ev); break;
+    case "notify": showToast(ev.text, ev.level === "error" ? "err" : ev.level === "warn" ? "warn" : ""); break;
+  }
+}
+window.Phis = { onEvent };
+
+/* ================= modello Ollama ================= */
+const modelCanvas = document.createElement("canvas");
+const modelCtx = modelCanvas.getContext("2d");
+modelCtx.font = "600 12.5px system-ui, 'Segoe UI', sans-serif";
+
+function fitModelPill() {
+  const sel = $("homeModelSelect");
+  const text = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : (sel.value || "");
+  const w = Math.ceil(modelCtx.measureText(text).width) + 52;
+  sel.style.width = Math.max(110, Math.min(320, w)) + "px";
+}
+function fillModels(names, selected) {
+  state.models = names.slice();
+  [$("homeModelSelect"), $("setModel")].forEach((sel) => {
+    sel.innerHTML = "";
+    names.forEach((n) => {
+      const o = document.createElement("option");
+      o.value = n; o.textContent = n;
+      sel.appendChild(o);
+    });
+  });
+  const model = names.includes(state.model) ? state.model
+              : names.includes(selected) ? selected
+              : names[0] || "";
+  selectModel(model, true);
+}
+function selectModel(model, silent) {
+  state.model = model || "";
+  $("homeModelSelect").value = state.model;
+  $("setModel").value = state.model;
+  fitModelPill();
+  $("infoModel").textContent = state.model || "—";
+  if (!silent && state.api && state.model) state.api.set_ollama_model(state.model);
+}
+
+/* ================= dispositivi audio ================= */
+function fillDevices(labels, keys, savedKey, error) {
+  state.deviceLabels = labels.slice();
+  state.deviceKeys = { ...keys };
+  state.savedDeviceKey = savedKey;
+  const sel = $("setDevice");
+  sel.innerHTML = "";
+  labels.forEach((label) => {
+    const o = document.createElement("option");
+    o.value = label; o.textContent = label;
+    sel.appendChild(o);
+  });
+  let selected = "Predefinito Windows";
+  for (const [label, key] of Object.entries(keys)) {
+    if (key === savedKey) { selected = label; break; }
+  }
+  if (savedKey && savedKey !== "default" && selected === "Predefinito Windows") {
+    const missing = `Non trovato · ${savedKey.slice(0, 60)}`;
+    const o = document.createElement("option");
+    o.value = missing; o.textContent = missing;
+    sel.appendChild(o);
+    state.deviceKeys[missing] = savedKey;
+    selected = missing;
+  }
+  sel.value = selected;
+  if (error) setAudioStatus(error, "warn");
+  syncDeviceLabel();
+}
+function syncDeviceLabel() {
+  const key = state.savedDeviceKey || "default";
+  for (const [label, k] of Object.entries(state.deviceKeys)) {
+    if (k === key) { setDeviceLabel(label); return; }
+  }
+  setDeviceLabel(key === "default" ? "Predefinito Windows" : "Microfono salvato non trovato");
+}
+function selectedDeviceLabel() { return $("setDevice").value || "Predefinito Windows"; }
+function setAudioStatus(text, kind = "") {
+  const el = $("audioStatus");
+  el.textContent = text;
+  el.className = "audio-status" + (kind ? " " + kind : "");
+}
+
+/* ================= test microfono ================= */
+function onMicTest(ev) {
+  state.micTestBusy = !!ev.busy;
+  setRunning(state.running);
+  if (ev.ok === null) { setAudioStatus("Parla normalmente per due secondi…"); return; }
+  if (!ev.ok) { setAudioStatus("Test non riuscito: " + (ev.error || "errore"), "err"); return; }
+  setAudioStatus(`RMS ${ev.rms}% · picco ${ev.peak}% · clipping ${ev.clipped}% — ${ev.hint}`, ev.level === "warn" ? "warn" : "ok");
+}
+
+/* ================= calibrazione ================= */
+function onCalibration(ev) {
+  const noiseBtn = $("btnCalNoise");
+  const speechBtn = $("btnCalSpeech");
+  const saveBtn = $("btnCalSave");
+  const result = $("calResult");
+  state.calBusy = false;
+  setRunning(state.running);
+  switch (ev.stage) {
+    case "noise_done":
+      speechBtn.disabled = false;
+      noiseBtn.disabled = true;
+      noiseBtn.textContent = "✓ Rumore registrato";
+      result.textContent = "Rumore acquisito. Ora premi «Registra frase» e parla con voce normale.";
+      break;
+    case "result": {
+      const r = ev.result || {};
+      const warn = r.warning ? `\n\n${r.warning}` : "\n\nLa separazione dei livelli è sufficiente.";
+      result.textContent =
+        `Valori proposti\n` +
+        `  Guadagno: ${Number(r.gain).toFixed(2)}×\n` +
+        `  Soglia VAD: ${Number(r.vad_threshold).toFixed(2)}\n\n` +
+        `Picco voce: ${Math.round((r.speech_peak || 0) * 100)}%` +
+        `  ·  clipping in ingresso: ${((r.hardware_clipping_fraction || 0) * 100).toFixed(2)}%\n` +
+        `Separazione voce/rumore: ${Number(r.speech_probability_p20 || 0).toFixed(2)} / ${Number(r.noise_probability_p95 || 0).toFixed(2)}` +
+        warn + `\n\nControlla i valori e conferma per salvarli.`;
+      speechBtn.disabled = true;
+      saveBtn.disabled = false;
+      break;
+    }
+    case "saved":
+      $("calPanel").hidden = true;
+      resetCalButtons();
+      setAudioStatus(`Calibrazione salvata · guadagno ${Number(ev.gain).toFixed(2)}× · soglia VAD ${Number(ev.vad_threshold).toFixed(2)}.`, "ok");
+      $("gainSlider").value = ev.gain;
+      $("vadSlider").value = ev.vad_threshold;
+      updateSliderLabels();
+      state.api.list_audio_devices();
+      break;
+    case "error":
+      result.textContent = `Calibrazione interrotta: ${ev.error}\n\nAggiorna l'elenco o seleziona un microfono collegato, poi riparti.`;
+      resetCalButtons();
+      break;
+  }
+}
+function resetCalButtons() {
+  const noiseBtn = $("btnCalNoise");
+  const speechBtn = $("btnCalSpeech");
+  const saveBtn = $("btnCalSave");
+  noiseBtn.disabled = false;
+  noiseBtn.textContent = "1  Registra rumore · 3 s";
+  speechBtn.disabled = true;
+  speechBtn.textContent = "2  Registra frase · 4 s";
+  saveBtn.disabled = true;
+}
+
+/* ================= impostazioni ================= */
+function fillSelect(el, values, current) {
+  el.innerHTML = "";
+  values.forEach((v) => {
+    const o = document.createElement("option");
+    o.value = v; o.textContent = v;
+    el.appendChild(o);
+  });
+  if (current !== undefined) el.value = current;
+}
+function updateSliderLabels() {
+  $("gainVal").textContent = Number($("gainSlider").value).toFixed(2) + "×";
+  $("vadVal").textContent = Number($("vadSlider").value).toFixed(2);
+}
+function populateSettings(s) {
+  state.settings = { ...s };
+  fillSelect($("setMode"), ["Più rapida", "Più precisa"],
+             s.response_mode === "quality" ? "Più precisa" : "Più rapida");
+  fillSelect($("setWhisper"), ["Base · più veloce", "Small · più precisa"],
+             s.whisper_model === "small" ? "Small · più precisa" : "Base · più veloce");
+  fillSelect($("setFollowup"), ["1 minuto", "5 minuti", "10 minuti"],
+             { 60: "1 minuto", 300: "5 minuti", 600: "10 minuti" }[s.followup_seconds] || "5 minuti");
+  fillSelect($("setKeepalive"), ["Scarica subito", "Mantieni 5 minuti", "Mantieni 15 minuti"],
+             { "0": "Scarica subito", "5m": "Mantieni 5 minuti", "15m": "Mantieni 15 minuti" }[s.ollama_keep_alive] || "Mantieni 5 minuti");
+  const silenceOptions = ["0.35", "0.40", "0.50", "0.55", "0.65", "0.75", "0.90", "1.00"];
+  const silenceCurrent = Number(s.vad_silence_seconds).toFixed(2);
+  if (!silenceOptions.includes(silenceCurrent)) silenceOptions.push(silenceCurrent);
+  fillSelect($("setSilence"), silenceOptions, silenceCurrent);
+  $("gainSlider").value = s.input_gain;
+  $("vadSlider").value = s.vad_threshold;
+  updateSliderLabels();
+  $("setMotion").checked = !!s.reduce_motion;
+  document.body.classList.toggle("reduce-motion", !!s.reduce_motion);
+  $("setTray").checked = s.close_to_tray !== false;
+  const hk = s.mini_hotkey || "ctrl+shift+space";
+  const hkSel = $("setHotkey");
+  if (![...hkSel.options].some((o) => o.value === hk)) {
+    const opt = document.createElement("option");
+    opt.value = hk; opt.textContent = hk;
+    hkSel.appendChild(opt);
+  }
+  hkSel.value = hk;
+  $("setScreenMode").value = ["auto", "ocr", "vision"].includes(s.screen_mode) ? s.screen_mode : "auto";
+  const acc = $("accountInfo");
+  if (state.owner) {
+    acc.textContent = state.ownerOk
+      ? `Account Windows: ${state.owner} · autorizzato per ${state.ownerName}`
+      : `Account Windows: ${state.owner} · non autorizzato; richiesto ${state.ownerName}`;
+    acc.className = "account-info " + (state.ownerOk ? "ok" : "bad");
+  }
+  $("infoSavedModel").textContent = s.ollama_model || "predefinito";
+  updateTokenEstimate();
+}
+async function saveSettings() {
+  const payload = {
+    response_mode: $("setMode").value,
+    followup_seconds: $("setFollowup").value,
+    ollama_keep_alive: $("setKeepalive").value,
+    whisper_model: $("setWhisper").value,
+    ollama_model: state.model || "",
+    audio_device: state.deviceKeys[selectedDeviceLabel()] || "default",
+    input_gain: Number($("gainSlider").value),
+    vad_threshold: Number($("vadSlider").value),
+    vad_silence_seconds: Number($("setSilence").value),
+    reduce_motion: $("setMotion").checked,
+    close_to_tray: $("setTray").checked,
+    screen_mode: $("setScreenMode").value,
+  };
+  const res = await state.api.save_settings(payload);
+  if (res && res.ok) {
+    state.settings = res.settings || state.settings;
+    state.savedDeviceKey = state.settings.audio_device;
+    syncDeviceLabel();
+    populateSettings(state.settings);
+    showToast("Impostazioni salvate", "");
+  } else {
+    showToast("Impostazioni non salvate: " + ((res && res.error) || "errore"), "err");
+  }
+}
+
+/* ================= contesto schermo ================= */
+function setScreenChip(visible, label) {
+  state.screenAttached = !!visible;
+  const chip = $("screenChip");
+  chip.hidden = !visible;
+  if (visible) $("screenChipLabel").textContent = label || "Contesto schermo";
+}
+function openScreenModal() {
+  const info = state.screenInfo;
+  if (!info) return;
+  const src = { selection: "selezione", ocr: "OCR", vision: "Vision" }[info.source] || info.source || "—";
+  $("screenModalMeta").textContent =
+    `Finestra: ${info.window_title || "—"}  ·  Processo: ${info.process || "—"}  ·  ` +
+    `Sorgente: ${src}  ·  ${String(info.text || "").length.toLocaleString("it-IT")} caratteri` +
+    (info.self_window ? "  ·  ATTENZIONE: possibile finestra Phis" : "");
+  $("screenModalText").textContent = info.text || "(nessun testo)";
+  $("screenModal").hidden = false;
+}
+function closeScreenModal() { $("screenModal").hidden = true; }
+function bindScreenChip() {
+  $("btnScreen").addEventListener("click", () => {
+    const btn = $("btnScreen");
+    btn.classList.add("busy");
+    state.api.capture_screen($("chatInput").value || "");
+  });
+  $("screenChip").addEventListener("click", (e) => {
+    if (e.target.closest("#screenChipClose")) return;
+    openScreenModal();
+  });
+  $("screenChipClose").addEventListener("click", (e) => {
+    e.stopPropagation();
+    setScreenChip(false);
+    state.screenInfo = null;
+    state.api.clear_screen_context();
+  });
+  $("screenModalClose").addEventListener("click", closeScreenModal);
+  $("screenModal").addEventListener("click", (e) => {
+    if (e.target === $("screenModal")) closeScreenModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("screenModal").hidden) closeScreenModal();
+  });
+}
+
+/* ================= hotkey Mini-Phis ================= */
+function setHotkeyBadge(ev) {
+  const badge = $("hotkeyBadge");
+  if (!badge || !ev) return;
+  badge.textContent = ev.ok ? "Attiva" : "Occupata";
+  badge.className = "hotkey-badge " + (ev.ok ? "ok" : "bad");
+  badge.title = ev.ok ? `Combinazione registrata: ${ev.combo || ""}` : (ev.error || "Combinazione non disponibile");
+}
+function bindHotkeySetting() {
+  $("setHotkey").addEventListener("change", async (e) => {
+    const res = await state.api.update_mini_hotkey(e.target.value);
+    if (res && res.ok) {
+      showToast("Scorciatoia aggiornata: " + (res.hotkey || e.target.value), "");
+    } else {
+      showToast("Scorciatoia non registrata: " + ((res && res.error) || "errore"), "err");
+    }
+  });
+}
+
+/* ================= memoria utente ================= */
+const MEM_CATEGORY_LABELS = {
+  preferenza: "preferenza", abitudine: "abitudine", app: "app",
+  persona: "persona", correzione: "correzione", vocabolario: "vocabolario",
+};
+async function loadMemory() {
+  const list = $("memList");
+  if (!list || !state.api) return;
+  list.innerHTML = '<div class="mem-empty">Carico…</div>';
+  const res = await state.api.get_memory();
+  if (!res || !res.ok) {
+    list.innerHTML = '<div class="mem-empty">Memoria non leggibile' +
+      (res && res.error ? ": " + res.error : "") + "</div>";
+    return;
+  }
+  $("memFrozen").checked = !!res.frozen;
+  const facts = res.facts || [];
+  $("memCount").textContent = `(${facts.length})` +
+    (res.pending ? ` · ${res.pending} in attesa` : "");
+  $("memStatus").textContent = res.frozen
+    ? "Apprendimento congelato: nessuna nuova scrittura nel profilo."
+    : "I dati stanno in data/ dentro la cartella Phis: nessun upload, nessuna rete." +
+      (res.pending ? ` ${res.pending} fatti in attesa di conferma.` : "");
+  if (!facts.length) {
+    list.innerHTML = '<div class="mem-empty">Nessun fatto registrato. ' +
+      'Dì «ricorda che …» oppure lascia che Phis impari dai tuoi comandi.</div>';
+    return;
+  }
+  list.innerHTML = "";
+  facts.forEach((f) => {
+    const item = document.createElement("div");
+    item.className = "mem-item";
+    const head = document.createElement("div");
+    head.className = "mem-item-head";
+    const badge = document.createElement("span");
+    badge.className = "mem-badge " + (f.stato === "confermato" ? "ok" : "warn");
+    badge.textContent = f.stato === "confermato" ? "confermato" : "provvisorio";
+    const cat = document.createElement("span");
+    cat.className = "mem-cat";
+    cat.textContent = MEM_CATEGORY_LABELS[f.categoria] || f.categoria || "—";
+    head.appendChild(badge);
+    head.appendChild(cat);
+    const text = document.createElement("div");
+    text.className = "mem-text";
+    text.textContent = f.testo || "";
+    const meta = document.createElement("div");
+    meta.className = "mem-meta";
+    meta.textContent = `${f.data || ""} · fonte: ${f.fonte || "—"}` +
+      (typeof f.confidenza === "number" ? ` · confidenza ${Math.round(f.confidenza * 100)}%` : "");
+    const del = document.createElement("button");
+    del.className = "btn-secondary btn-small mem-del";
+    del.type = "button";
+    del.textContent = "Elimina";
+    del.addEventListener("click", async () => {
+      del.disabled = true;
+      const out = await state.api.memory_delete(f.id);
+      if (out && out.ok) {
+        showToast("Fatto rimosso (resta nello storico modifiche)", "");
+        loadMemory();
+      } else {
+        del.disabled = false;
+        showToast("Eliminazione non riuscita", "err");
+      }
+    });
+    item.appendChild(head);
+    item.appendChild(text);
+    item.appendChild(meta);
+    item.appendChild(del);
+    list.appendChild(item);
+  });
+  loadTuning();
+}
+
+/* ================= tuning controllato ================= */
+function tuningValueText(p) {
+  if (Array.isArray(p.choices)) return p.choices.join(" / ");
+  const parts = [];
+  if (p.min !== null && p.min !== undefined) parts.push(`min ${p.min}`);
+  if (p.max !== null && p.max !== undefined) parts.push(`max ${p.max}`);
+  if (p.step) parts.push(`step ${p.step}`);
+  return parts.join(" · ");
+}
+async function loadTuning() {
+  const paramsEl = $("tuneParams");
+  const histEl = $("tuneHistory");
+  if (!paramsEl || !state.api) return;
+  const res = await state.api.get_tuning();
+  if (!res || !res.ok) {
+    $("tuneStatus").textContent = "Tuning non disponibile" +
+      (res && res.error ? ": " + res.error : "");
+    return;
+  }
+  $("tuneFrozen").checked = !!res.frozen;
+  const exp = res.experiment;
+  $("tuneStatus").textContent = exp
+    ? `Esperimento: ${exp.param} ${exp.old_value} → ${exp.new_value} · ${exp.collected}/${res.min_interactions || 30} interazioni`
+    : (res.last_decision
+       ? `Ultima decisione: ${res.last_decision.param} → ${res.last_decision.value} accettata`
+       : "In attesa di dati sufficienti per il primo esperimento.");
+  paramsEl.innerHTML = "";
+  Object.entries(res.params || {}).forEach(([name, p]) => {
+    const row = document.createElement("div");
+    row.className = "tune-param";
+    const label = document.createElement("span");
+    label.className = "tune-param-name";
+    label.textContent = name;
+    label.title = p.description || "";
+    const value = document.createElement("span");
+    value.className = "tune-param-value";
+    value.textContent = String(p.value);
+    const limits = document.createElement("span");
+    limits.className = "tune-param-limits";
+    limits.textContent = tuningValueText(p);
+    row.appendChild(label);
+    row.appendChild(value);
+    row.appendChild(limits);
+    paramsEl.appendChild(row);
+  });
+  histEl.innerHTML = "";
+  (res.history || []).slice(-8).reverse().forEach((h) => {
+    const line = document.createElement("div");
+    line.className = "tune-hist-line";
+    const when = (h.ts || "").slice(5, 16).replace("T", " ");
+    let text;
+    if (h.event === "experiment_start") {
+      text = `${when} · prova ${h.param}: ${h.old} → ${h.new}`;
+    } else if (h.event === "decision") {
+      const m = h.metrics || {};
+      text = `${when} · ${h.decision === "accept" ? "✓ accettato" : "↩ rollback"} ${h.param} ` +
+        `(latenza ${m.latency_before}→${m.latency_after}, errori ${m.errors_before}→${m.errors_after})`;
+    } else if (h.event === "manual_undo") {
+      text = `${when} · annullata manualmente ${h.param} → ${h.restored}`;
+    } else if (h.event === "freeze" || h.event === "unfreeze") {
+      text = `${when} · tuning ${h.event === "freeze" ? "congelato" : "riattivato"}`;
+    } else {
+      text = `${when} · ${h.event}`;
+    }
+    line.textContent = text;
+    histEl.appendChild(line);
+  });
+}
+
+/* ================= chat send ================= */
+async function sendChat() {
+  const input = $("chatInput");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  const attach = state.screenAttached;
+  setScreenChip(false);
+  await state.api.send_chat(text, attach);
+}
+
+/* ================= init ================= */
+async function init() {
+  initNav();
+  initHomeTabs();
+  bindUi();
+  bindScreenChip();
+  bindHotkeySetting();
+
+  $("chatMessages").addEventListener("scroll", () => {
+    state.chatNearBottom = isNearBottom();
+  });
+  $("logPanel").addEventListener("scroll", () => {
+    const el = $("logPanel");
+    state.logNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  });
+  $("homeModelSelect").addEventListener("change", () => selectModel($("homeModelSelect").value, false));
+  $("setModel").addEventListener("change", () => selectModel($("setModel").value, false));
+  window.addEventListener("resize", fitModelPill);
+
+  const st = await state.api.get_state();
+  state.settings = st.settings || {};
+  state.running = !!st.running;
+  state.ready = !!st.ready;
+  state.micEnabled = st.mic_enabled !== false;
+  state.chatSession = !!st.chat_session;
+  state.owner = st.owner || "";
+  state.ownerName = st.owner_name || "";
+  state.ownerOk = !!st.owner_ok;
+  state.contextLimit = st.context || 4096;
+  state.promptOverhead = st.prompt_overhead || 0;
+  state.model = String((st.settings || {}).ollama_model || "").trim();
+  const savedModel = state.model;
+  $("micSwitch").checked = state.micEnabled;
+  setRunning(state.running);
+  setSidebarMic(state.micEnabled, false);
+  populateSettings(state.settings);
+  if (st.models && st.models.length) fillModels(st.models, savedModel);
+  else if (state.model) selectModel(state.model, true);
+  $("infoRoot").textContent = st.root || "";
+  $("infoUser").textContent = st.owner || "non rilevato";
+  addMsg("system", "La conversazione inizierà qui. Scrivi un messaggio o premi «Avvia ascolto».");
+  scrollToBottom(true);
+  updateTokenEstimate();
+  state.api.refresh_ollama_models();
+  state.api.list_audio_devices();
+}
+
+function bindUi() {
+  $("micBtn").addEventListener("click", () => {
+    if (state.running) state.api.stop();
+    else state.api.start();
+  });
+  $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+  $("micSwitch").addEventListener("change", (e) => {
+    state.micEnabled = e.target.checked;
+    state.api.set_mic_enabled(state.micEnabled);
+    setSidebarMic(state.micEnabled, false);
+  });
+  $("btnMini").addEventListener("click", () => state.api.toggle_mini());
+  $("btnLog").addEventListener("click", () => state.api.open_log());
+  $("btnGuide").addEventListener("click", () => state.api.open_guide());
+  $("btnFolder").addEventListener("click", () => state.api.open_folder());
+
+  $("btnRefreshDevices").addEventListener("click", () => state.api.list_audio_devices());
+  $("btnMicTest").addEventListener("click", () => {
+    if (state.running) { showToast("Ferma Phis prima di provare il microfono.", "warn"); return; }
+    state.micTestBusy = true;
+    setRunning(state.running);
+    state.api.test_microphone(selectedDeviceLabel(), Number($("gainSlider").value));
+  });
+  $("btnCalibrate").addEventListener("click", () => {
+    const panel = $("calPanel");
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) {
+      $("calResult").textContent = "La calibrazione non modifica le impostazioni finché non confermi.";
+      resetCalButtons();
+    }
+  });
+  $("btnCalNoise").addEventListener("click", () => {
+    state.calBusy = true; setRunning(state.running);
+    $("calResult").textContent = "Resta in silenzio mentre registro il rumore ambientale…";
+    state.api.calibrate_capture("noise", selectedDeviceLabel());
+  });
+  $("btnCalSpeech").addEventListener("click", () => {
+    state.calBusy = true; setRunning(state.running);
+    $("calResult").textContent = "Pronuncia una frase continua a volume normale…";
+    state.api.calibrate_capture("speech", selectedDeviceLabel());
+  });
+  $("btnCalSave").addEventListener("click", () => state.api.calibrate_confirm());
+  $("btnCalReset").addEventListener("click", () => {
+    $("calPanel").hidden = true;
+    state.api.calibrate_reset();
+  });
+  $("btnSave").addEventListener("click", saveSettings);
+  $("btnNewChat").addEventListener("click", () => state.api.new_chat());
+  $("btnCtxWarnClose").addEventListener("click", () => {
+    state.ctxDismissed = true;
+    $("ctxWarn").hidden = true;
+  });
+  $("gainSlider").addEventListener("input", updateSliderLabels);
+  $("vadSlider").addEventListener("input", updateSliderLabels);
+  $("memFrozen").addEventListener("change", async (e) => {
+    const res = await state.api.memory_set_frozen(e.target.checked);
+    if (res && res.ok) {
+      showToast(res.frozen ? "Apprendimento congelato" : "Apprendimento riattivato", "");
+      loadMemory();
+    } else {
+      e.target.checked = !e.target.checked;
+      showToast("Impostazione memoria non salvata", "err");
+    }
+  });
+  $("tuneFrozen").addEventListener("change", async (e) => {
+    const res = await state.api.tuning_set_frozen(e.target.checked);
+    if (res && res.ok) {
+      showToast(res.frozen ? "Tuning congelato" : "Tuning riattivato", "");
+      loadTuning();
+    } else {
+      e.target.checked = !e.target.checked;
+      showToast("Impostazione tuning non salvata", "err");
+    }
+  });
+  $("btnTuneUndo").addEventListener("click", async () => {
+    const res = await state.api.tuning_undo();
+    if (res && res.ok) {
+      showToast(res.text || "Fatto", "");
+      loadTuning();
+    } else {
+      showToast("Rollback non riuscito: " + ((res && res.error) || "errore"), "err");
+    }
+  });
+}
+
+window.addEventListener("pywebviewready", () => {
+  state.api = window.pywebview.api;
+  init();
+});
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => {
+    if (!state.api && window.pywebview && window.pywebview.api) {
+      state.api = window.pywebview.api;
+      init();
+    }
+  }, 300);
+});

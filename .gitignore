@@ -1,0 +1,67 @@
+# Ambienti virtuali
+.venv/
+.venv-backup-*/
+venv/
+env/
+
+# Cache Python e tooling
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.cache/
+
+# Runtime, log e IPC locale
+.runtime/
+logs/
+*.log
+
+# Modelli, voci e pesi binari
+models/
+*.gguf
+*.onnx
+*.onnx.json
+*.bin
+*.pt
+*.pth
+*.safetensors
+
+# Registrazioni audio e screenshot
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+screenshots/
+captures/
+
+# Asset pesanti non usati a runtime
+phis.png
+
+# Memoria, dati personali e stato locale
+data/
+tuning.json
+tuning_history.jsonl
+settings.json
+app_actions.json
+
+# Segreti, ambienti e chiavi
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.secret
+secrets.json
+tokens.json
+credentials.json
+credentials.*.json
+
+# File temporanei e OS
+*.tmp
+*.phis-tmp
+nul
+Thumbs.db
+Desktop.ini
+.DS_Store

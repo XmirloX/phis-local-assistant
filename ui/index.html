@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phis - Assistente locale</title>
+<link rel="icon" href="phis_icon.ico">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <!-- Sidebar sinistra fissa -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon"><img src="phis_icon.png" alt="Phis" onerror="this.style.display='none';this.parentElement.textContent='P'"></div>
+      <div class="brand-text">
+        <h1>Phis</h1>
+        <span>Assistente locale</span>
+      </div>
+    </div>
+
+    <nav class="nav-container" id="sidebarNav">
+      <div class="nav-indicator" id="navIndicator"></div>
+
+      <button class="nav-item active" data-tab="home" data-index="0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1V9.5z"/>
+        </svg>
+        Home
+      </button>
+
+      <button class="nav-item" data-tab="settings" data-index="1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        Impostazioni
+      </button>
+
+      <button class="nav-item" data-tab="info" data-index="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="16" x2="12" y2="12"/>
+          <line x1="12" y1="8" x2="12.01" y2="8"/>
+        </svg>
+        Info
+      </button>
+
+      <button class="nav-item" data-tab="memory" data-index="3">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9.5 2a3.5 3.5 0 0 0-3.4 2.7A3.5 3.5 0 0 0 4 8.2c0 .5.1 1 .3 1.4A3.5 3.5 0 0 0 4 13.5c0 1.2.6 2.3 1.6 2.9A3.5 3.5 0 0 0 9.5 22c.6 0 1.2-.2 1.7-.5.5.3 1.1.5 1.7.5a3.5 3.5 0 0 0 3.9-3.6c.2-.4.3-.9.3-1.4a3.5 3.5 0 0 0-3.9-3.5A3.5 3.5 0 0 0 12.4 9a3.5 3.5 0 0 0-2.9-7z"/>
+          <path d="M12 8v8M8 12h8"/>
+        </svg>
+        Memoria
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="sidebar-status">
+        <div class="sidebar-status-title">PHIS LOCAL</div>
+        <div class="sidebar-status-row">
+          <span class="dot-mini" id="sidebarMicDot"></span>
+          <span id="sidebarMicText">Mic pronto</span>
+        </div>
+      </div>
+      <div class="sidebar-links">
+        <button class="sidebar-link-btn" id="btnMini">Mini-Phis</button>
+        <button class="sidebar-link-btn" id="btnLog">Registro</button>
+        <button class="sidebar-link-btn" id="btnGuide">Guida</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Area principale -->
+  <main class="main-area">
+    <!-- HOME (chat) -->
+    <section class="page active" id="page-home">
+      <header class="chat-header">
+        <div class="status-group">
+          <div class="status-orb" id="statusOrb"></div>
+          <div class="status-text">
+            <h2 id="statusTitle">Pronta</h2>
+            <p id="statusSubtitle">Premi Avvia ascolto per accendere il microfono</p>
+            <p class="device-line" id="deviceLabel">Predefinito Windows</p>
+          </div>
+        </div>
+        <button class="mic-btn" id="micBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+          <span id="micBtnLabel">Avvia ascolto</span>
+        </button>
+      </header>
+
+      <div class="home-tabs">
+        <button class="home-tab active" data-hometab="chat">Conversazione</button>
+        <button class="home-tab" data-hometab="log">Registro tecnico</button>
+        <label class="mic-switch"><span>Microfono</span><input type="checkbox" id="micSwitch" checked><i></i></label>
+      </div>
+
+      <div class="chat-messages" id="chatMessages"></div>
+      <pre class="log-view" id="logPanel" hidden></pre>
+
+      <div class="ctx-warn" id="ctxWarn" hidden>
+        <span class="ctx-warn-text">Contesto quasi pieno (<span id="ctxWarnPct">0</span>%): Phis potrebbe dimenticare i primi messaggi.</span>
+        <button class="ctx-warn-btn" id="btnNewChat" type="button">Nuova chat</button>
+        <button class="ctx-warn-close" id="btnCtxWarnClose" type="button" title="Chiudi">×</button>
+      </div>
+
+      <div class="input-dock" id="inputDock">
+        <div class="screen-chip" id="screenChip" hidden>
+          <span class="share-dot"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+          <span class="screen-chip-label" id="screenChipLabel"></span>
+          <button class="screen-chip-close" id="screenChipClose" type="button" title="Rimuovi contesto">×</button>
+        </div>
+        <form class="input-bar" id="chatForm">
+          <button type="button" class="screen-btn" id="btnScreen" title="Leggi il contenuto della finestra che stavi usando (selezione o OCR)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
+          <input type="text" class="chat-input" id="chatInput" placeholder="Scrivi un messaggio per Phis..." maxlength="500" autocomplete="off" />
+          <div class="model-pill-wrapper">
+            <select class="model-pill-select" id="homeModelSelect" title="Modello Ollama attivo"></select>
+            <svg class="model-pill-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </div>
+          <button type="submit" class="send-btn">Invia</button>
+        </form>
+      </div>
+
+      <footer class="status-bar">
+        <div><strong id="statusEngine">MIC SPENTO • SESSIONE 5 MIN • CONFERME ATTIVE</strong></div>
+        <div class="sb-right">
+          <span class="analysis-badge" id="analysisBadge" hidden></span>
+          <span class="token-badge" id="tokenBadge" hidden>
+            <span class="token-label" id="tokenLabel"></span>
+            <span class="token-track"><span class="token-fill" id="tokenFill"></span></span>
+          </span>
+          <span id="statusMetrics">ULTIMI TEMPI</span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- IMPOSTAZIONI -->
+    <section class="page" id="page-settings">
+      <div class="scroll-page">
+        <div class="page-header">
+          <h2>Impostazioni</h2>
+          <p>Microfono, ascolto e comportamento dell'assistente locale.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Microfono</div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Dispositivo di ingresso</span>
+              <small>Sorgente audio utilizzata da Whisper per la trascrizione</small>
+            </div>
+            <div class="form-control device-control">
+              <select class="ui-select" id="setDevice"></select>
+              <button class="btn-secondary btn-small" id="btnRefreshDevices">Aggiorna</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Calibrazione guidata</span>
+              <small>Rumore + frase per 3–5 s, solo in memoria</small>
+            </div>
+            <div class="form-control cal-buttons">
+              <button class="btn-primary btn-small" id="btnCalibrate">◉ Calibra microfono</button>
+              <button class="btn-secondary btn-small" id="btnMicTest">Test livello · 2 s</button>
+            </div>
+          </div>
+
+          <div class="cal-panel" id="calPanel" hidden>
+            <div class="cal-steps">
+              <button class="btn-primary btn-small" id="btnCalNoise">1&nbsp; Registra rumore · 3 s</button>
+              <button class="btn-secondary btn-small" id="btnCalSpeech" disabled>2&nbsp; Registra frase · 4 s</button>
+            </div>
+            <div class="cal-result" id="calResult">La calibrazione non modifica le impostazioni finché non confermi.</div>
+            <div class="cal-actions">
+              <button class="btn-primary btn-small" id="btnCalSave" disabled>Conferma e salva</button>
+              <button class="btn-secondary btn-small" id="btnCalReset">Annulla</button>
+            </div>
+          </div>
+
+          <div class="form-row"><div class="form-label"><span class="audio-status" id="audioStatus">La calibrazione registra rumore e voce solo in memoria.</span></div></div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Guadagno ingresso</span>
+              <small>Regola l'amplificazione del segnale vocale</small>
+            </div>
+            <div class="form-control slider-wrap">
+              <input type="range" id="gainSlider" min="0.5" max="3" step="0.01" />
+              <span class="slider-val" id="gainVal">1.00×</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Sensibilità VAD</span>
+              <small>Più bassa = rileva anche voci più deboli</small>
+            </div>
+            <div class="form-control slider-wrap">
+              <input type="range" id="vadSlider" min="0.2" max="0.75" step="0.01" />
+              <span class="slider-val" id="vadVal">0.50</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Pausa prima di trascrivere</span>
+              <small>Secondi di silenzio per chiudere la frase</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setSilence"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Assistente</div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Velocità riconoscimento e risposta</span>
+              <small>Bilanciamento tra latenza e accuratezza</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setMode"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Riconoscimento vocale</span>
+              <small>Modello Whisper eseguito in locale</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setWhisper"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Continua senza wake word</span>
+              <small>Mantiene attiva la sessione dopo una risposta</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setFollowup"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Modello Ollama in memoria</span>
+              <small>Quanto a lungo il modello resta caricato</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setKeepalive"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Modello Ollama</span>
+              <small>Sincronizzato in tempo reale con la barra chat</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setModel"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Riduci animazioni</span>
+              <small>Disattiva le micro-animazioni della finestra</small>
+            </div>
+            <div class="form-control">
+              <label class="switch"><input type="checkbox" id="setMotion"><i></i></label>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Chiudi nella barra di sistema</span>
+              <small>Premendo X Phis resta attivo in background con il Mini-Phis</small>
+            </div>
+            <div class="form-control">
+              <label class="switch"><input type="checkbox" id="setTray"><i></i></label>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Modalità lettura schermo</span>
+              <small>Auto sceglie tra selezione, OCR e Vision on-demand</small>
+            </div>
+            <div class="form-control">
+              <select class="ui-select" id="setScreenMode">
+                <option value="auto">Auto</option>
+                <option value="ocr">Solo OCR</option>
+                <option value="vision">Solo Vision</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span>Scorciatoia globale Mini-Phis</span>
+              <small>Mostra/nascondi la barra rapida da qualsiasi app</small>
+            </div>
+            <div class="form-control hotkey-control">
+              <select class="ui-select" id="setHotkey">
+                <option value="ctrl+shift+space">Ctrl+Shift+Spazio</option>
+                <option value="ctrl+alt+p">Ctrl+Alt+P</option>
+                <option value="ctrl+alt+space">Ctrl+Alt+Spazio</option>
+                <option value="alt+shift+p">Alt+Shift+P</option>
+                <option value="ctrl+shift+p">Ctrl+Shift+P</option>
+              </select>
+              <span class="hotkey-badge" id="hotkeyBadge">—</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-label">
+              <span class="account-info" id="accountInfo"></span>
+              <small>Phis non usa biometria vocale: chiunque vicino al microfono può impartire comandi.</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button class="btn-primary" id="btnSave">Salva impostazioni</button>
+          <button class="btn-secondary" id="btnFolder">Apri cartella Phis</button>
+        </div>
+        <p class="page-note">Se sposti la cartella, fai doppio clic su “Ripara dopo spostamento.vbs”: aggiorna l'ambiente e il collegamento Desktop mantenendo impostazioni e modelli.</p>
+      </div>
+    </section>
+
+    <!-- INFO -->
+    <section class="page" id="page-info">
+      <div class="scroll-page">
+        <div class="page-header">
+          <h2>Informazioni</h2>
+          <p>Architettura locale e stato dell'interfaccia desktop Phis.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Architettura UI &amp; Backend</div>
+          <p class="arch-text">
+            Questo frontend gira dentro <strong>pywebview (Edge WebView2)</strong> con accelerazione GPU nativa su Windows.
+            Il motore vocale (<code>main.py</code>) resta completamente separato e comunica tramite stream
+            <code>stdout</code> (<code>PHIS_STATUS:</code>, <code>PHIS_CHAT:</code>, <code>PHIS_METRIC:</code>)
+            e file di controllo nella cartella <code>.runtime/</code>.
+          </p>
+          <div class="info-grid">
+            <div class="info-box"><div class="info-box-label">Frontend</div><div class="info-box-val">pywebview + WebView2</div></div>
+            <div class="info-box"><div class="info-box-label">Backend</div><div class="info-box-val">Python (main.py isolato)</div></div>
+            <div class="info-box"><div class="info-box-label">Motore LLM</div><div class="info-box-val" id="infoModel">—</div></div>
+            <div class="info-box"><div class="info-box-label">Stato sistema</div><div class="info-box-val" id="infoStatus" style="color: var(--success);">Locale • Operativo</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Dettagli progetto</div>
+          <div class="info-grid">
+            <div class="info-box"><div class="info-box-label">Cartella progetto</div><div class="info-box-val" id="infoRoot" style="font-size:12px;word-break:break-all;">—</div></div>
+            <div class="info-box"><div class="info-box-label">Account Windows</div><div class="info-box-val" id="infoUser">—</div></div>
+            <div class="info-box"><div class="info-box-label">Riconoscimento vocale</div><div class="info-box-val">Whisper · CPU int8</div></div>
+            <div class="info-box"><div class="info-box-label">Modello salvato</div><div class="info-box-val" id="infoSavedModel">—</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MEMORIA -->
+    <section class="page" id="page-memory">
+      <div class="scroll-page">
+        <div class="page-header">
+          <h2>Memoria</h2>
+          <p>Fatti che Phis ha imparato su di te: tutto locale, ispezionabile e reversibile.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Apprendimento</div>
+          <div class="form-row">
+            <div class="form-label">
+              <span>Congela apprendimento</span>
+              <small>Blocca ogni nuova scrittura nel profilo («congela l'apprendimento» per voce)</small>
+            </div>
+            <div class="form-control">
+              <label class="switch"><input type="checkbox" id="memFrozen"><i></i></label>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-label">
+              <span class="audio-status" id="memStatus">I dati stanno in data/ dentro la cartella Phis: nessun upload, nessuna rete.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Fatti ricordati <span class="mem-count" id="memCount"></span></div>
+          <div class="mem-list" id="memList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Tuning controllato</div>
+          <div class="form-row">
+            <div class="form-label">
+              <span>Congela tuning</span>
+              <small>Blocca ogni nuovo esperimento («congela il tuning» per voce)</small>
+            </div>
+            <div class="form-control">
+              <label class="switch"><input type="checkbox" id="tuneFrozen"><i></i></label>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-label">
+              <span class="audio-status" id="tuneStatus">In attesa di dati…</span>
+            </div>
+            <div class="form-control">
+              <button class="btn-secondary btn-small" id="btnTuneUndo" type="button">Annulla ultima</button>
+            </div>
+          </div>
+          <div class="tune-params" id="tuneParams"></div>
+          <div class="tune-history" id="tuneHistory"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- Anteprima contesto schermo -->
+<div class="modal-overlay" id="screenModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <span class="modal-title">Contesto schermo allegato</span>
+      <button class="modal-close" id="screenModalClose" type="button" title="Chiudi">×</button>
+    </div>
+    <div class="modal-meta" id="screenModalMeta"></div>
+    <pre class="modal-text" id="screenModalText"></pre>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
