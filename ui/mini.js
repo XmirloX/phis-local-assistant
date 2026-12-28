@@ -49,7 +49,7 @@
   function screenPreview() {
     if (!state.screen || state.confirmation) return;
     var info = state.screen;
-    display("screen", "Schermo allegato", info.text || "(nessun testo)");
+    display("screen", "Schermo allegato", info.model_text || info.text || "(nessun testo)");
     $("cardMeta").hidden = false;
     $("cardMeta").textContent = [info.window_title || info.label, info.process, info.source].filter(Boolean).join(" · ");
     body.scrollTop = 0;
@@ -164,8 +164,7 @@
   $("btnRemoveScreen").addEventListener("click", function () { try { api().clear_screen_context(); } catch (_) {} });
   $("btnScreen").addEventListener("click", function () {
     if (state.screen) { screenPreview(); return; }
-    $("btnScreen").classList.add("busy");
-    try { api().capture_screen(input.value); } catch (_) { $("btnScreen").classList.remove("busy"); }
+    try { api().open_screen_picker(); } catch (_) {}
   });
   $("btnCopy").addEventListener("click", async function () {
     var text = body.textContent;

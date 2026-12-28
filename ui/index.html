@@ -127,7 +127,7 @@
           <button class="screen-chip-close" id="screenChipClose" type="button" title="Rimuovi contesto" aria-label="Rimuovi contesto schermo">×</button>
         </div>
         <form class="input-bar" id="chatForm">
-          <button type="button" class="screen-btn" id="btnScreen" aria-label="Leggi schermo" title="Leggi il contenuto della finestra che stavi usando (selezione o OCR)">
+          <button type="button" class="screen-btn" id="btnScreen" aria-label="Scegli cosa mostrare a Phis" title="Scegli finestra, Vision o OCR e controlla l’anteprima">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
             </svg>
@@ -464,7 +464,33 @@
       <button class="modal-close" id="screenModalClose" type="button" title="Chiudi" aria-label="Chiudi anteprima schermo">×</button>
     </div>
     <div class="modal-meta" id="screenModalMeta"></div>
+    <img class="screen-thumbnail" id="attachedThumbnail" alt="Anteprima della finestra catturata" hidden>
     <pre class="modal-text" id="screenModalText"></pre>
+</dialog>
+<dialog class="modal-card screen-picker" id="screenPicker" aria-labelledby="pickerTitle">
+  <div class="modal-head">
+    <span class="modal-title" id="pickerTitle">Scegli cosa mostrare a Phis</span>
+    <button class="modal-close" id="pickerClose" type="button" aria-label="Chiudi selezione">×</button>
+  </div>
+  <div class="picker-controls">
+    <label>Finestra <select id="pickerTarget"></select></label>
+    <button id="pickerRefresh" class="btn-secondary btn-small" type="button">Aggiorna elenco</button>
+    <label>Analisi <select id="pickerMode">
+      <option value="auto">Automatica</option>
+      <option value="vision">Vision · immagini e layout</option>
+      <option value="ocr">OCR · testo</option>
+    </select></label>
+    <button id="pickerCapture" class="btn-primary btn-small" type="button">Cattura anteprima</button>
+    <p id="pickerStatus" role="status">Scegli la finestra da analizzare.</p>
+    <img class="screen-thumbnail" id="pickerThumbnail" alt="Finestra catturata" hidden>
+    <label id="pickerTextLabel" hidden>Testo che riceverà Phis
+      <textarea id="pickerText" readonly rows="6"></textarea>
+    </label>
+  </div>
+  <div class="picker-actions">
+    <button class="btn-secondary btn-small" id="pickerCancel" type="button">Annulla</button>
+    <button class="btn-primary btn-small" id="pickerAttach" type="button" disabled>Allega alla chat</button>
+  </div>
 </dialog>
 <script src="format.js"></script>
 <script src="app.js"></script>

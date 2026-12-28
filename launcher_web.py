@@ -56,6 +56,7 @@ class Api:
         self._chat_only_next_start = False
         self._delta_buffer: list[str] = []
         self._pending_screen: dict | None = None
+        self._screen_preview: dict | None = None
         self._screen_busy = False
         self._screen_lock = threading.RLock()
         self._screen_generation = 0
@@ -209,7 +210,8 @@ class Api:
             "last_assistant_message": self._last_assistant_message,
             "screen_context": (self._pending_screen and {
                 k: self._pending_screen.get(k) for k in (
-                    "label", "source", "text", "window_title", "process", "self_window")}),
+                    "label", "source", "text", "window_title", "process", "self_window",
+                    "thumbnail", "warning", "reviewed", "model_text")}),
             "turn_id": self._turn_id,
             "confirmation": self._confirmation,
         }
@@ -548,6 +550,7 @@ class Api:
         with self._screen_lock:
             self._screen_generation += 1
             self._pending_screen = None
+            self._screen_preview = None
             self._set_screen_share(False)
         running = bool(self.process and self.process.poll() is None)
         if running:
@@ -567,20 +570,47 @@ class Api:
         self._emit({"type": "screen_clear"})
 
     # -- contesto schermo (on-demand) ------------------------------------
-    def capture_screen(self, user_query: str = "") -> None:
-        """Cattura il contesto della finestra usata di recente.
+    def list_screen_targets(self) -> list[dict]:
+        return screen_context.list_screen_targets()
 
-        Il router (selezione -> keyword -> OCR -> vision) usa `user_query`
-        per decidere se serve la Vision on-demand.
-        """
+    def open_screen_picker(self) -> None:
+        self.show_main()
+        self._emit({"type": "open_screen_picker"}, include_mini=False)
+
+    def cancel_screen_preview(self) -> None:
+        with self._screen_lock:
+            self._screen_generation += 1
+            self._screen_preview = None
+
+    def attach_screen_preview(self, token: str) -> bool:
+        with self._screen_lock:
+            preview = self._screen_preview
+            if not preview or preview["id"] != token:
+                return False
+            self._pending_screen = preview["context"]
+            self._screen_preview = None
+            self._set_screen_share(True)
+            self._emit({"type": "screen_context", "ok": True,
+                        **{k: v for k, v in self._pending_screen.items() if k != "image"}})
+            return True
+
+    def capture_screen(self, user_query: str = "", target_hwnd=None,
+                       mode_override=None, preview_only: bool = False) -> None:
+        """Cattura una finestra; in modalità anteprima attende la conferma."""
         with self._screen_lock:
             if self._screen_busy:
-                self._emit({"type": "screen_context", "ok": False, "busy": True,
+                self._emit({"type": "screen_preview" if preview_only else "screen_context",
+                            "ok": False, "busy": True,
                             "error": "Cattura già in corso…"})
                 return
             self._screen_busy = True
             generation = self._screen_generation
-        mode = str(config.USER_SETTINGS.get("screen_mode", "auto"))
+        mode = mode_override or str(config.USER_SETTINGS.get("screen_mode", "auto"))
+        mode = mode if mode in {"auto", "ocr", "vision"} else "auto"
+        try:
+            target = int(target_hwnd) if target_hwnd is not None else None
+        except (TypeError, ValueError):
+            target = 0
         query = str(user_query or "")[:500]
 
         def work() -> None:
@@ -588,7 +618,7 @@ class Api:
                         "mode": mode, "target": "", "title": ""})
             try:
                 result = screen_context.capture_screen_context(
-                    user_query=query, mode=mode, keep_image=True)
+                    user_query=query, mode=mode, keep_image=True, target_hwnd=target)
             except Exception as exc:
                 result = {"ok": False, "window_title": "", "process": "",
                           "source": "none", "text": "", "error": str(exc)[:300],
@@ -598,10 +628,35 @@ class Api:
                 self._screen_busy = False
                 if generation != self._screen_generation:
                     self._emit({"type": "screen_analysis", "state": "idle", "mode": "none"})
-                    self._emit({"type": "screen_context", "ok": False, "cancelled": True})
+                    if not preview_only:
+                        self._emit({"type": "screen_context", "ok": False, "cancelled": True})
                     return
                 ok = bool(result.get("ok"))
                 image = result.pop("_image", None)
+                if preview_only:
+                    self._emit_log(
+                        f'[SCREEN_ROUTER] mode={mode} source={result.get("source", "none")} '
+                        f'motivo={result.get("motivo", "-")} '
+                        f'vision_ms={result.get("vision_ms", 0)} ok={ok}\n'
+                    )
+                    if ok:
+                        token = turn_control.new_id()
+                        context = {k: result.get(k) for k in (
+                            "source", "text", "window_title", "process", "warning", "motivo",
+                            "vision_model")}
+                        context.update({"label": self._screen_label(result), "image": image,
+                                        "thumbnail": screen_context.image_thumbnail(image),
+                                        "reviewed": True, "self_window": False})
+                        context["model_text"] = screen_context.format_screen_context(context)
+                        self._screen_preview = {"id": token, "context": context}
+                        self._emit({"type": "screen_preview", "ok": True, "id": token,
+                                    **{k: v for k, v in context.items() if k != "image"}})
+                    else:
+                        self._screen_preview = None
+                        self._emit({"type": "screen_preview", "ok": False,
+                                    "error": result.get("error") or "Cattura non riuscita."})
+                    self._emit({"type": "screen_analysis", "state": "idle", "mode": "none"})
+                    return
                 if ok:
                     self._pending_screen = {
                         "text": result["text"],
@@ -658,6 +713,7 @@ class Api:
         with self._screen_lock:
             self._screen_generation += 1
             self._pending_screen = None
+            self._screen_preview = None
             self._set_screen_share(False)
             self._emit({"type": "screen_clear"})
 
@@ -876,7 +932,7 @@ class Api:
                 # contiene, descriviamo lo screenshot con moondream.
                 mode = str(config.USER_SETTINGS.get("screen_mode", "auto"))
                 image = pending.get("image")
-                if (mode == "auto" and image is not None
+                if (not pending.get("reviewed") and mode == "auto" and image is not None
                         and pending.get("source") == "ocr"
                         and screen_context._match_keyword(text)):
                     self._emit({"type": "screen_analysis", "state": "start",
@@ -906,7 +962,8 @@ class Api:
                             f'motivo="upgrade_send_vision_fallback" '
                             f'error={vision.get("error")}\n'
                         )
-                payload["screen"] = pending["text"]
+                payload["screen"] = (pending["model_text"] if pending.get("reviewed")
+                                     else screen_context.format_screen_context(pending))
             temporary.write_text(
                 json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(temporary, target)

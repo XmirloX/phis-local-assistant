@@ -1,10 +1,4 @@
-"""Cattura del contesto schermo su richiesta esplicita (mai in background).
-
-Flusso: finestra usata di recente -> testo selezionato (se la finestra e'
-ancora in foreground) -> screenshot della finestra (PrintWindow, fallback
-ImageGrab) -> OCR locale Windows.Media.Ocr via screen_ocr.ps1.
-Nessun modello vision: zero VRAM aggiuntiva.
-"""
+"""Cattura su richiesta di una finestra e analisi locale tramite Vision o OCR."""
 from __future__ import annotations
 
 import ctypes
@@ -27,6 +21,35 @@ _OWN_PROCESS_NAMES = {"msedgewebview2.exe"}
 
 _user32 = ctypes.windll.user32 if os.name == "nt" else None
 _gdi32 = ctypes.windll.gdi32 if os.name == "nt" else None
+
+# Win32 handles are pointer-sized. ctypes otherwise truncates them on 64-bit Windows.
+if _user32 is not None and _gdi32 is not None:
+    _handle = ctypes.c_void_p
+    for _dll, _name, _args, _result in (
+        (_user32, "GetForegroundWindow", [], _handle),
+        (_user32, "GetWindow", [_handle, wintypes.UINT], _handle),
+        (_user32, "GetWindowDC", [_handle], _handle),
+        (_user32, "ReleaseDC", [_handle, _handle], ctypes.c_int),
+        (_user32, "PrintWindow", [_handle, _handle, wintypes.UINT], wintypes.BOOL),
+        (_user32, "IsWindow", [_handle], wintypes.BOOL),
+        (_user32, "IsWindowVisible", [_handle], wintypes.BOOL),
+        (_user32, "IsIconic", [_handle], wintypes.BOOL),
+        (_user32, "GetWindowRect", [_handle, _handle], wintypes.BOOL),
+        (_user32, "GetWindowTextLengthW", [_handle], ctypes.c_int),
+        (_user32, "GetWindowTextW", [_handle, _handle, ctypes.c_int], ctypes.c_int),
+        (_user32, "GetWindowThreadProcessId", [_handle, _handle], wintypes.DWORD),
+        (_user32, "WindowFromPoint", [wintypes.POINT], _handle),
+        (_user32, "GetAncestor", [_handle, wintypes.UINT], _handle),
+        (_gdi32, "CreateCompatibleDC", [_handle], _handle),
+        (_gdi32, "CreateCompatibleBitmap", [_handle, ctypes.c_int, ctypes.c_int], _handle),
+        (_gdi32, "SelectObject", [_handle, _handle], _handle),
+        (_gdi32, "DeleteObject", [_handle], wintypes.BOOL),
+        (_gdi32, "DeleteDC", [_handle], wintypes.BOOL),
+        (_gdi32, "GetDIBits", [_handle, _handle, wintypes.UINT, wintypes.UINT,
+                                _handle, _handle, wintypes.UINT], ctypes.c_int),
+    ):
+        _fn = getattr(_dll, _name)
+        _fn.argtypes, _fn.restype = _args, _result
 
 # Ultima finestra esterna usata (hwnd, titolo, processo, timestamp).
 _last_window: dict[str, Any] = {"hwnd": 0, "title": "", "process": "", "seen": 0.0}
@@ -385,10 +408,16 @@ def _capture_window_bitmap(hwnd: int, rect: tuple[int, int, int, int]):
     if not hwnd_dc:
         return None
     mem_dc = _gdi32.CreateCompatibleDC(hwnd_dc)
-    bitmap = None
+    bitmap = old = None
     try:
-        bitmap = _user32.CreateCompatibleBitmap(hwnd_dc, width, height)
-        _gdi32.SelectObject(mem_dc, bitmap)
+        if not mem_dc:
+            return None
+        bitmap = _gdi32.CreateCompatibleBitmap(hwnd_dc, width, height)
+        if not bitmap:
+            return None
+        old = _gdi32.SelectObject(mem_dc, bitmap)
+        if not old:
+            return None
         rendered = False
         for flags in (2, 0):  # PW_RENDERFULLCONTENT, poi default
             if _user32.PrintWindow(hwnd, mem_dc, flags):
@@ -404,18 +433,53 @@ def _capture_window_bitmap(hwnd: int, rect: tuple[int, int, int, int]):
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = 0  # BI_RGB
         buffer = ctypes.create_string_buffer(width * height * 4)
-        _gdi32.GetDIBits(mem_dc, bitmap, 0, height, buffer, ctypes.byref(bmi), 0)
-        image = Image.frombuffer("RGBA", (width, height), buffer, "raw", "BGRA", 0, 1)
-        _gdi32.DeleteObject(bitmap)
-        return image.convert("RGB")
+        _gdi32.SelectObject(mem_dc, old)
+        old = None
+        if _gdi32.GetDIBits(mem_dc, bitmap, 0, height, buffer, ctypes.byref(bmi), 0) != height:
+            return None
+        image = Image.frombytes("RGB", (width, height), buffer.raw, "raw", "BGRX", 0, 1)
+        # GPU surfaces can report success while returning a blank bitmap.
+        if not _image_has_detail(image):
+            return None
+        return image
     except Exception:
         return None
     finally:
         try:
-            _gdi32.DeleteDC(mem_dc)
+            if old and mem_dc:
+                _gdi32.SelectObject(mem_dc, old)
+            if bitmap:
+                _gdi32.DeleteObject(bitmap)
+            if mem_dc:
+                _gdi32.DeleteDC(mem_dc)
             _user32.ReleaseDC(hwnd, hwnd_dc)
         except Exception:
             pass
+
+
+def _image_has_detail(image) -> bool:
+    """Reject blank PrintWindow results, including common GPU capture failures."""
+    try:
+        extrema = image.convert("L").resize((64, 64)).getextrema()
+        return extrema[1] - extrema[0] >= 8
+    except Exception:
+        return False
+
+
+def _target_uncovered(hwnd: int, rect: tuple[int, int, int, int]) -> bool:
+    """Only allow screen fallback when sampled points belong to the target."""
+    try:
+        left, top, right, bottom = rect
+        for fx in (0.15, 0.5, 0.85):
+            for fy in (0.15, 0.5, 0.85):
+                point = wintypes.POINT(int(left + (right-left)*fx), int(top + (bottom-top)*fy))
+                child = _user32.WindowFromPoint(point)
+                root = _user32.GetAncestor(child, 2) if child else 0
+                if root != hwnd:
+                    return False
+        return True
+    except Exception:
+        return False
 
 
 def _capture_screen_fallback(rect: tuple[int, int, int, int]):
@@ -445,7 +509,7 @@ def _ocr_image(image) -> str:
     return result.stdout.decode("utf-8", errors="replace").strip()
 
 
-# --- Router deterministico: selezione -> keyword -> OCR -> vision ---------
+# --- Router deterministico e modalità di analisi -------------------------
 
 # Keyword visive/esercizi nella domanda utente: bypassano l'OCR e vanno
 # direttamente alla Vision on-demand.
@@ -461,7 +525,6 @@ _EXERCISE_KEYWORDS = (
     "grafo", "albero", "matrice", "derivata", "integrale", "limite",
     "circuito", "formula", "frazione",
 )
-_OCR_MIN_CHARS = 80
 _OCR_MAX_GARBAGE = 0.30
 
 _PLAIN_CHARS = set(
@@ -485,10 +548,7 @@ def _is_exercise_query(user_query: str) -> bool:
 
 
 def _ocr_quality(text: str) -> bool:
-    """True se l'OCR ha estratto testo sufficiente e leggibile."""
-    compact = "".join(text.split())
-    if len(compact) < _OCR_MIN_CHARS:
-        return False
+    """True se il testo estratto non è vuoto e contiene pochi caratteri anomali."""
     if not text:
         return False
     garbage = sum(1 for ch in text if ch not in _PLAIN_CHARS)
@@ -515,7 +575,14 @@ def _capture_target_image(target: int):
     if rect is None:
         return None, "Non riesco a ricavare l'area della finestra."
     try:
-        image = _capture_window_bitmap(target, rect) or _capture_screen_fallback(rect)
+        image = _capture_window_bitmap(target, rect)
+        if image is None and _target_uncovered(target, rect):
+            image = _capture_screen_fallback(rect)
+            if not _target_uncovered(target, rect) or not _image_has_detail(image):
+                image = None
+        if image is None:
+            return None, ("La finestra non è catturabile o è coperta. "
+                          "Portala in primo piano e riprova.")
         return image, None
     except Exception as exc:
         return None, str(exc)[:300]
@@ -552,21 +619,27 @@ def _ollama_tags() -> set[str] | None:
         return None
 
 
-def _vision_prompt(exercise: bool) -> str:
+def _vision_prompt(exercise: bool, user_query: str = "") -> str:
     if exercise:
-        return (
+        prompt = (
             "Trascrivi fedelmente il testo dell'esercizio, tutte le formule, "
             "pedici, apici, simboli matematici/operatori e la struttura di "
             "eventuali tabelle, grafi o alberi presenti nell'immagine. "
             "Non risolvere l'esercizio: restituisci solo i dati estratti "
             "in modo preciso."
         )
-    return (
-        "Descrivi in modo preciso e conciso ciò che vedi in questa immagine: "
-        "trascrivi tutto il testo leggibile, indica diagrammi, grafici, "
-        "formule, colori e struttura del layout rilevanti. "
-        "Rispondi in italiano, solo con i dati estratti."
-    )
+    else:
+        prompt = (
+            "Descrivi in modo preciso e conciso ciò che vedi in questa immagine: "
+            "trascrivi il testo leggibile, indica diagrammi, grafici, "
+            "formule, colori e struttura del layout rilevanti. "
+            "Rispondi in italiano, solo con i dati estratti."
+        )
+    if user_query.strip():
+        prompt += ("\nLa richiesta dell'utente riguarda: " + user_query.strip()[:500] +
+                   "\nConcentrati sugli elementi pertinenti alla richiesta. "
+                   "Descrivi solo ciò che è visibile, segnala ciò che non è leggibile.")
+    return prompt
 
 
 def vision_describe(image, user_query: str = "") -> dict[str, Any]:
@@ -608,7 +681,7 @@ def vision_describe(image, user_query: str = "") -> dict[str, Any]:
         exercise = _is_exercise_query(user_query)
         body = json.dumps({
             "model": model,
-            "prompt": _vision_prompt(exercise),
+            "prompt": _vision_prompt(exercise, user_query),
             "images": [b64],
             "stream": False,
             "keep_alive": config.VISION_KEEP_ALIVE,
@@ -658,12 +731,54 @@ def _result(target: int, source: str, text: str, motivo: str, mode: str,
     return out
 
 
+def list_screen_targets() -> list[dict[str, Any]]:
+    """Return visible external windows for explicit selection in the UI."""
+    if _user32 is None:
+        return []
+    preferred = _resolve_target()
+    return [{"id": str(hwnd), "title": title, "process": process,
+             "recommended": hwnd == preferred}
+            for hwnd, title, process in (_iter_visible_windows() or [])]
+
+
+def image_thumbnail(image) -> str | None:
+    """Encode a small in-memory preview. Never write screenshots to disk."""
+    if image is None:
+        return None
+    try:
+        thumb = image.copy()
+        thumb.thumbnail((900, 600))
+        data = io.BytesIO()
+        thumb.convert("RGB").save(data, "JPEG", quality=85)
+        return "data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode("ascii")
+    except Exception:
+        return None
+
+
+def _prefers_text(user_query: str) -> bool:
+    return bool(re.search(r"\b(?:trascrivi|trascrizione|copia (?:il |tutto il )?testo|estrai (?:il )?testo|"
+                          r"leggi (?:il |tutto il )?testo|testo selezionato)\b",
+                          user_query.casefold()))
+
+
+def format_screen_context(result: dict[str, Any]) -> str:
+    """Include provenance so the conversational model knows what it received."""
+    source = {"vision": "descrizione Vision", "ocr": "OCR",
+              "selection": "testo selezionato"}.get(result.get("source"), "sconosciuta")
+    title = str(result.get("window_title") or "Finestra")[:120].replace("\n", " ")
+    warning = str(result.get("warning") or "")[:200]
+    header = f"Fonte: {source}\nFinestra: {title}\n"
+    if warning:
+        header += f"Avviso: {warning}\n"
+    return (header + "Contenuto estratto:\n" + str(result.get("text") or ""))[:_MAX_CHARS]
+
+
 def capture_screen_context(user_query: str = "", mode: str = "auto",
-                           keep_image: bool = False) -> dict[str, Any]:
+                           keep_image: bool = False, target_hwnd: int | None = None) -> dict[str, Any]:
     """Cattura contesto schermo con router deterministico.
 
-    mode: "auto" (selezione -> keyword -> OCR -> vision), "ocr" (solo
-    selezione+OCR), "vision" (solo modello Vision on-demand).
+    Auto uses Vision for visual questions and OCR for explicit text extraction.
+    Explicit modes never silently fall back to another engine.
     """
     if os.name != "nt" or _user32 is None:
         return {"ok": False, "window_title": "", "process": "", "source": "none",
@@ -675,10 +790,15 @@ def capture_screen_context(user_query: str = "", mode: str = "auto",
     # Target: ultima finestra esterna / foreground / z-order, con fallback
     # per nome se la query nomina un'app (es. "brave") e non c'e' target
     # recente (es. in modalita' chat Phis e' la finestra attiva).
-    target, via = _pick_target(user_query)
+    if target_hwnd is not None:
+        visible = {h for h, _title, _process in (_iter_visible_windows() or [])}
+        target, via = (target_hwnd, "scelta_utente") if target_hwnd in visible else (0, "non_valido")
+    else:
+        target, via = _pick_target(user_query)
     if not target:
         return {"ok": False, "window_title": "", "process": "", "source": "none",
-                "text": "", "error": "Nessuna finestra esterna recente da analizzare.",
+                "text": "", "error": ("La finestra scelta non è più disponibile." if target_hwnd is not None
+                                      else "Nessuna finestra esterna recente da analizzare."),
                 "route_mode": mode, "motivo": "nessun_target", "vision_ms": 0,
                 "vision_model": None, "target_via": "nessuno", "_image": None}
 
@@ -686,72 +806,62 @@ def capture_screen_context(user_query: str = "", mode: str = "auto",
         kwargs.setdefault("via", via)
         return _result(*args, **kwargs)
 
-    # Step A — testo selezionato (auto e ocr; in vision si salta il router).
-    if mode in {"auto", "ocr"}:
+    # Read a selection only when text extraction was explicitly requested.
+    textual = mode == "ocr" or (mode == "auto" and _prefers_text(user_query))
+    if mode == "auto" and textual:
         try:
             selection = _read_selection(target)
         except Exception:
             selection = None
         if selection and selection.strip():
+            image = _capture_target_image(target)[0] if keep_image else None
             return done(target, "selection", selection.strip()[:_MAX_CHARS],
-                           "selezione_testo", mode, image=None)
+                        "selezione_testo", mode, image=image)
 
-    # Vision forzata (mode="vision") oppure keyword nella domanda (auto).
-    keyword = _match_keyword(user_query) if mode == "auto" else None
-    if mode == "vision" or keyword:
-        image, img_err = _capture_target_image(target)
-        motivo = "forzata" if mode == "vision" else f"keyword:{keyword}"
-        if image is not None:
-            vision = vision_describe(image, user_query)
-            if vision["ok"]:
-                return done(target, "vision", vision["text"], motivo, mode,
-                               image=image if keep_image else None,
-                               vision_ms=vision["ms"], vision_model=vision["model"])
-            vision_error = vision["error"]
-        else:
-            vision_error = img_err or "Screenshot non riuscito."
-        # Fallback: se la vision fallisce (modello mancante, timeout, OCR
-        # mai eseguito), riprova con l'OCR locale prima di arrendersi.
-        ocr = _run_ocr(target)
-        if ocr["text"]:
-            return done(target, "ocr", ocr["text"], "vision_fallback", mode,
-                           image=ocr["image"] if keep_image else None,
-                           extra={"vision_error": vision_error,
-                                  "vision_ms": vision.get("ms", 0) if image is not None else 0,
-                                  "vision_model": config.VISION_MODEL_NAME})
-        return done(target, "none", "", motivo, mode,
-                       error=f"Vision non riuscita ({vision_error})"
-                             + (f"; OCR: {ocr['error']}" if ocr["error"] else ""),
-                       image=None)
+    image, error = _capture_target_image(target)
+    if image is None:
+        return done(target, "none", "", "cattura_fallita", mode, error=error)
+    retained = image if keep_image else None
+    if textual:
+        try:
+            text = _ocr_image(image).strip()[:_MAX_CHARS]
+            ocr_error = None if text else "OCR senza testo leggibile."
+        except Exception as exc:
+            text, ocr_error = "", str(exc)[:300]
+        if text and (mode == "ocr" or _ocr_quality(text)):
+            return done(target, "ocr", text, "testo_richiesto", mode, image=retained)
+        if mode == "ocr":
+            return done(target, "none", "", "ocr_fallito", mode, error=ocr_error, image=retained)
+        vision = vision_describe(image, user_query)
+        if vision.get("ok"):
+            return done(target, "vision", vision["text"], "ocr_insufficiente", mode,
+                        image=retained, vision_ms=vision["ms"], vision_model=vision["model"])
+        if text:
+            return done(target, "ocr", text, "ocr_insufficiente", mode, image=retained,
+                        extra={"warning": "Vision non riuscita: " + str(vision.get("error"))})
+        return done(target, "none", "", "ocr_e_vision_falliti", mode,
+                    error=f"{ocr_error} · Vision: {vision.get('error')}")
 
-    # Step C — OCR locale (default auto e mode="ocr").
-    ocr = _run_ocr(target)
-    if not ocr["text"]:
-        return done(target, "none", "", "ocr", mode, error=ocr["error"],
-                       image=None)
-    text = ocr["text"]
-    if mode == "ocr":
-        return done(target, "ocr", text, "forzato", mode,
-                       image=ocr["image"] if keep_image else None)
-    if _ocr_quality(text):
-        return done(target, "ocr", text, "testo_sufficiente", mode,
-                       image=ocr["image"] if keep_image else None)
-
-    # OCR povero -> fallback Vision (solo auto).
-    image = ocr["image"]
-    vision = vision_describe(image, user_query) if image is not None else {
-        "ok": False, "text": "", "ms": 0, "model": config.VISION_MODEL_NAME,
-        "error": "Screenshot non disponibile per la Vision."}
-    if vision["ok"]:
-        return done(target, "vision", vision["text"], "ocr_povero", mode,
-                       image=image if keep_image else None,
-                       vision_ms=vision["ms"], vision_model=vision["model"])
-    # Vision fallita: restituisci comunque l'OCR con avviso.
-    return done(target, "ocr", text, "ocr_povero_vision_fallback", mode,
-                   image=image if keep_image else None,
-                   vision_ms=vision.get("ms", 0),
-                   vision_model=config.VISION_MODEL_NAME,
-                   extra={"vision_error": vision["error"]})
+    # Visual requests and an empty eye action use Vision first.
+    vision = vision_describe(image, user_query)
+    if vision.get("ok"):
+        return done(target, "vision", vision["text"], "vision_richiesta", mode,
+                    image=retained, vision_ms=vision["ms"], vision_model=vision["model"])
+    if mode == "vision":
+        return done(target, "none", "", "vision_fallita", mode,
+                    error=str(vision.get("error")), image=retained,
+                    vision_model=config.VISION_MODEL_NAME, vision_ms=vision.get("ms", 0))
+    try:
+        text = _ocr_image(image).strip()[:_MAX_CHARS]
+        ocr_error = None
+    except Exception as exc:
+        text, ocr_error = "", str(exc)[:300]
+    if text:
+        return done(target, "ocr", text, "vision_fallback_ocr", mode, image=retained,
+                    vision_ms=vision.get("ms", 0), vision_model=config.VISION_MODEL_NAME,
+                    extra={"warning": "Vision non riuscita: " + str(vision.get("error"))})
+    return done(target, "none", "", "vision_e_ocr_falliti", mode,
+                error=f"Vision: {vision.get('error')} · OCR: {ocr_error or 'nessun testo'}")
 
 
 def _window_pid(hwnd: int) -> int:

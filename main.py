@@ -1351,9 +1351,7 @@ def _screen_look_intent(command: str) -> bool:
 def _auto_screen_context(command: str) -> str | None:
     """Cattura sincrona del contesto schermo per domande 'cosa vedi?'.
 
-    Usa lo stesso router del pulsante "Leggi schermo" (selezione -> OCR ->
-    vision on-demand) cosi' Ollama risponde con dati freschi invece di
-    chiamare open_url o indovinare.
+    Usa il router del pulsante schermo per fornire dati freschi a Ollama.
     """
     if not _screen_look_intent(command):
         return None
@@ -1368,7 +1366,7 @@ def _auto_screen_context(command: str) -> str | None:
             user_query=command, mode=mode, keep_image=False)
     except Exception as exc:
         print(f"PHIS_STATUS:SCREEN_ANALYSIS | state=done mode=none error={str(exc)[:120]}", flush=True)
-        return None
+        return "Acquisizione dello schermo non riuscita. Nessuna immagine disponibile."
     source = str(result.get("source") or "none")
     title = str(result.get("window_title") or "-")[:80].replace('"', "'")
     process = str(result.get("process") or "-")
@@ -1379,8 +1377,8 @@ def _auto_screen_context(command: str) -> str | None:
         flush=True,
     )
     if not result.get("ok"):
-        return None
-    return result.get("text") or None
+        return "Acquisizione dello schermo non riuscita. Nessuna immagine disponibile."
+    return screen_ctx.format_screen_context(result)
 
 
 _TOOL_NAMES = frozenset(
@@ -1649,91 +1647,92 @@ def _answer(
             )
         return text, False
 
-    # Comandi memoria: gestiti deterministicamente, mai da Ollama.
-    memory_reply = _memory_command(command)
-    if memory_reply is not None:
-        return direct_answer(memory_reply)
-    # Comandi tuning: altrettanto deterministici.
-    tuning_reply = _tuning_command(command)
-    if tuning_reply is not None:
-        return direct_answer(tuning_reply)
+    if not screen_context:
+        # Comandi memoria: gestiti deterministicamente, mai da Ollama.
+        memory_reply = _memory_command(command)
+        if memory_reply is not None:
+            return direct_answer(memory_reply)
+        # Comandi tuning: altrettanto deterministici.
+        tuning_reply = _tuning_command(command)
+        if tuning_reply is not None:
+            return direct_answer(tuning_reply)
 
-    # Fast-path deterministici (flag-gated): prima i comandi ancorati e
-    # senza ambiguita', poi google/blocca/app come prima.
-    time_reply = _time_intent(command)
-    if time_reply is not None:
-        return direct_answer(time_reply)
-    calc_reply = _calc_intent(command)
-    if calc_reply is not None:
-        return direct_answer(calc_reply)
-    # Catalogo azioni deterministiche (impostazioni, browser, Spotify, VS Code,
-    # Discord, Teams, tasti multimediali): deve girare prima di _search_intent
-    # per catturare "cerca X su <browser>" e "cerca X su Spotify".
-    catalog_match = app_actions.match_intent(command)
-    if catalog_match is not None:
-        action_id, action_params = catalog_match
-        return _run_catalog_action(action_id, action_params, command, audio, direct_answer)
-    search_reply = _search_intent(command)
-    if search_reply is not None:
-        return direct_answer(search_reply)
-    site_url = _site_url_for(command)
-    if site_url is not None:
-        try:
-            return direct_answer(tools.open_url(site_url))
-        except Exception as exc:
-            return direct_answer(f"Non riesco ad aprire {site_url}: {exc}")
-    google_intent = _google_intent(command)
-    if google_intent == "cancel":
-        return direct_answer("Va bene, non apro Google.")
-    if google_intent == "open":
-        return direct_answer(tools.open_application("google"))
-    if _lock_intent(command):
-        return direct_answer(tools.lock_computer())
-    app_name = _application_intent(command)
-    if app_name:
-        # Comandi "apri X" semplici: solo open_app decide. La risposta e'
-        # sempre l'esito reale dello strumento — niente fallback a Ollama,
-        # che non deve mai dichiarare un'azione non eseguita.
-        result = tools.open_app(app_name, transcript=command)
-        if result["ok"]:
-            return direct_answer(str(result["message"]))
-        candidates = result.get("candidates") or []
-        error_kind = result.get("error_kind")
-        if error_kind == "confirmation_required":
-            label = str(result.get("app") or app_name)
-            preview = f"Aprire applicazione sensibile «{label}». Confermi?"
-            print(f"PHIS_STATUS:EXECUTING | Conferma apertura app sensibile «{label}».", flush=True)
-            if _request_confirmation(audio, 2, preview):
-                confirmed = tools.open_app(
-                    app_name,
-                    transcript=f"{command} [app sensibile confermata: {label}]",
-                    confirmed=True,
-                )
-                if confirmed["ok"]:
-                    return direct_answer(str(confirmed["message"]))
-                return direct_answer(str(confirmed.get("error") or "Non riesco ad aprire l'app."))
-            return direct_answer("Va bene, non apro nulla.")
-        base_error = (f"Non trovo un'app chiamata «{app_name}»."
-                      if error_kind in {"not_found", "ambiguous"}
-                      else str(result.get("error") or "Non riesco ad aprire l'app."))
-        if len(candidates) == 1:
-            candidate = candidates[0]
-            preview = f"{base_error} Intendevi «{candidate['label']}»?"
-            print(f"PHIS_STATUS:EXECUTING | Verifica candidato app «{candidate['label']}» per «{app_name}».", flush=True)
-            if _request_confirmation(audio, 2, preview):
-                confirmed = tools.open_app(
-                    candidate["query"],
-                    transcript=f"{command} [candidato confermato: {candidate['label']}]")
-                if confirmed["ok"]:
-                    return direct_answer(str(confirmed["message"]))
-                return direct_answer(str(confirmed.get("error") or "Non riesco ad aprire l'app."))
-            return direct_answer("Va bene, non apro nulla.")
-        if candidates:
-            labels = ", ".join(c["label"] for c in candidates[:3])
-            return direct_answer(
-                f"{base_error} Potrebbe essere {labels}: "
-                "ripeti «apri» con il nome esatto.")
-        return direct_answer(base_error)
+        # Fast-path deterministici (flag-gated): prima i comandi ancorati e
+        # senza ambiguita', poi google/blocca/app come prima.
+        time_reply = _time_intent(command)
+        if time_reply is not None:
+            return direct_answer(time_reply)
+        calc_reply = _calc_intent(command)
+        if calc_reply is not None:
+            return direct_answer(calc_reply)
+        # Catalogo azioni deterministiche (impostazioni, browser, Spotify, VS Code,
+        # Discord, Teams, tasti multimediali): deve girare prima di _search_intent
+        # per catturare "cerca X su <browser>" e "cerca X su Spotify".
+        catalog_match = app_actions.match_intent(command)
+        if catalog_match is not None:
+            action_id, action_params = catalog_match
+            return _run_catalog_action(action_id, action_params, command, audio, direct_answer)
+        search_reply = _search_intent(command)
+        if search_reply is not None:
+            return direct_answer(search_reply)
+        site_url = _site_url_for(command)
+        if site_url is not None:
+            try:
+                return direct_answer(tools.open_url(site_url))
+            except Exception as exc:
+                return direct_answer(f"Non riesco ad aprire {site_url}: {exc}")
+        google_intent = _google_intent(command)
+        if google_intent == "cancel":
+            return direct_answer("Va bene, non apro Google.")
+        if google_intent == "open":
+            return direct_answer(tools.open_application("google"))
+        if _lock_intent(command):
+            return direct_answer(tools.lock_computer())
+        app_name = _application_intent(command)
+        if app_name:
+            # Comandi "apri X" semplici: solo open_app decide. La risposta e'
+            # sempre l'esito reale dello strumento — niente fallback a Ollama,
+            # che non deve mai dichiarare un'azione non eseguita.
+            result = tools.open_app(app_name, transcript=command)
+            if result["ok"]:
+                return direct_answer(str(result["message"]))
+            candidates = result.get("candidates") or []
+            error_kind = result.get("error_kind")
+            if error_kind == "confirmation_required":
+                label = str(result.get("app") or app_name)
+                preview = f"Aprire applicazione sensibile «{label}». Confermi?"
+                print(f"PHIS_STATUS:EXECUTING | Conferma apertura app sensibile «{label}».", flush=True)
+                if _request_confirmation(audio, 2, preview):
+                    confirmed = tools.open_app(
+                        app_name,
+                        transcript=f"{command} [app sensibile confermata: {label}]",
+                        confirmed=True,
+                    )
+                    if confirmed["ok"]:
+                        return direct_answer(str(confirmed["message"]))
+                    return direct_answer(str(confirmed.get("error") or "Non riesco ad aprire l'app."))
+                return direct_answer("Va bene, non apro nulla.")
+            base_error = (f"Non trovo un'app chiamata «{app_name}»."
+                          if error_kind in {"not_found", "ambiguous"}
+                          else str(result.get("error") or "Non riesco ad aprire l'app."))
+            if len(candidates) == 1:
+                candidate = candidates[0]
+                preview = f"{base_error} Intendevi «{candidate['label']}»?"
+                print(f"PHIS_STATUS:EXECUTING | Verifica candidato app «{candidate['label']}» per «{app_name}».", flush=True)
+                if _request_confirmation(audio, 2, preview):
+                    confirmed = tools.open_app(
+                        candidate["query"],
+                        transcript=f"{command} [candidato confermato: {candidate['label']}]")
+                    if confirmed["ok"]:
+                        return direct_answer(str(confirmed["message"]))
+                    return direct_answer(str(confirmed.get("error") or "Non riesco ad aprire l'app."))
+                return direct_answer("Va bene, non apro nulla.")
+            if candidates:
+                labels = ", ".join(c["label"] for c in candidates[:3])
+                return direct_answer(
+                    f"{base_error} Potrebbe essere {labels}: "
+                    "ripeti «apri» con il nome esatto.")
+            return direct_answer(base_error)
 
     user_content = _prepare_request(command)
     if screen_context:
@@ -2147,7 +2146,7 @@ def main() -> int:
             minutes = max(1, config.FOLLOWUP_SECONDS // 60)
             print(f"PHIS_STATUS:FOLLOWUP | Ti ascolto per {minutes} minuti; puoi dire la richiesta senza ripetere il nome.", flush=True)
             return False
-        canned = _smalltalk_reply(command)
+        canned = _smalltalk_reply(command) if screen_context is None else None
         if canned is not None:
             answer, response_streamed = canned, False
             turn_metrics["status"] = "smalltalk"

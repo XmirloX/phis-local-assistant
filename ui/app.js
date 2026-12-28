@@ -35,6 +35,8 @@ const state = {
   homeTab: "chat",
   discardTurn: null,
   settingsSnapshot: null,
+  screenPreviewToken: null,
+  pickerAttached: false,
 };
 let pendingTurnTimer = null;
 
@@ -400,6 +402,8 @@ function onEvent(ev) {
       }
       break;
     case "screen_clear": setScreenChip(false); state.screenInfo = null; break;
+    case "open_screen_picker": openScreenPicker(); break;
+    case "screen_preview": receiveScreenPreview(ev); break;
     case "screen_analysis": onScreenAnalysis(ev); break;
     case "hotkey_status":
       setHotkeyBadge(ev);
@@ -757,20 +761,119 @@ function openScreenModal() {
     `Finestra: ${info.window_title || "—"}  ·  Processo: ${info.process || "—"}  ·  ` +
     `Sorgente: ${src}  ·  ${String(info.text || "").length.toLocaleString("it-IT")} caratteri` +
     (info.self_window ? "  ·  ATTENZIONE: possibile finestra Phis" : "");
-  $("screenModalText").textContent = info.text || "(nessun testo)";
+  $("screenModalText").textContent = info.model_text || info.text || "(nessun testo)";
+  setThumbnail($("attachedThumbnail"), info.thumbnail);
   $("screenModal").showModal();
   $("screenModalClose").focus();
+}
+function setThumbnail(img, thumbnail) {
+  const valid = typeof thumbnail === "string" && thumbnail.startsWith("data:image/jpeg;base64,");
+  img.hidden = !valid;
+  if (valid) img.src = thumbnail;
+  else img.removeAttribute("src");
+}
+function resetPickerPreview() {
+  state.screenPreviewToken = null;
+  $("pickerAttach").disabled = true;
+  $("pickerTextLabel").hidden = true;
+  setThumbnail($("pickerThumbnail"), null);
+}
+let pickerReset = Promise.resolve();
+function invalidatePickerPreview() {
+  resetPickerPreview();
+  pickerReset = pickerReset.then(() => state.api.cancel_screen_preview()).catch(() => {});
+}
+async function loadPickerTargets() {
+  const select = $("pickerTarget");
+  select.replaceChildren();
+  $("pickerCapture").disabled = true;
+  $("pickerStatus").textContent = "Caricamento delle finestre…";
+  try {
+    const targets = await state.api.list_screen_targets();
+    if (!$("screenPicker").open) return;
+    targets.forEach(target => {
+      const option = document.createElement("option");
+      option.value = target.id;
+      option.textContent = target.title + (target.process ? " · " + target.process : "");
+      select.appendChild(option);
+      if (target.recommended) select.value = target.id;
+    });
+    $("pickerCapture").disabled = !targets.length;
+    $("pickerStatus").textContent = targets.length
+      ? "Seleziona la finestra e il metodo. Scrivi prima la domanda in chat per guidare Vision. Nulla viene allegato fino alla conferma."
+      : "Nessuna finestra esterna disponibile. Aprine una e aggiorna l'elenco.";
+  } catch (_) { $("pickerStatus").textContent = "Impossibile elencare le finestre."; }
+}
+function openScreenPicker() {
+  const dialog = $("screenPicker");
+  if (dialog.open) { dialog.focus(); return; }
+  state.pickerAttached = false;
+  resetPickerPreview();
+  $("pickerTarget").disabled = $("pickerMode").disabled = $("pickerRefresh").disabled = false;
+  $("pickerMode").value = state.settings.screen_mode || "auto";
+  dialog.showModal();
+  loadPickerTargets();
+}
+function receiveScreenPreview(ev) {
+  if (!$("screenPicker").open) return;
+  $("pickerTarget").disabled = $("pickerMode").disabled = $("pickerRefresh").disabled = false;
+  $("pickerCapture").disabled = !$("pickerTarget").value;
+  resetPickerPreview();
+  if (!ev.ok) {
+    $("pickerStatus").textContent = ev.error || "Cattura non riuscita.";
+    return;
+  }
+  state.screenPreviewToken = ev.id;
+  const source = { vision: "Vision", ocr: "OCR", selection: "Testo selezionato" }[ev.source] || ev.source;
+  $("pickerStatus").textContent = (ev.window_title || "Finestra") + " · " + source +
+    (ev.warning ? " · " + ev.warning : "") +
+    (!ev.thumbnail ? " · Anteprima immagine non disponibile." : "");
+  setThumbnail($("pickerThumbnail"), ev.thumbnail);
+  $("pickerText").value = ev.model_text || ev.text || "";
+  $("pickerTextLabel").hidden = false;
+  $("pickerAttach").disabled = false;
 }
 function closeScreenModal() { $("screenModal").close(); }
 function bindScreenChip() {
   $("btnScreen").addEventListener("click", () => {
-    const btn = $("btnScreen");
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.classList.add("busy");
-    Promise.resolve(state.api.capture_screen($("chatInput").value || "")).catch(() => {
-      btn.disabled = false; btn.classList.remove("busy"); showToast("Cattura non riuscita", "err");
-    });
+    openScreenPicker();
+  });
+  const picker = $("screenPicker");
+  $("pickerClose").addEventListener("click", () => picker.close());
+  $("pickerCancel").addEventListener("click", () => picker.close());
+  picker.addEventListener("close", () => {
+    if (!state.pickerAttached) invalidatePickerPreview();
+    resetPickerPreview();
+    $("btnScreen").focus();
+  });
+  $("pickerRefresh").addEventListener("click", () => {
+    invalidatePickerPreview(); loadPickerTargets();
+  });
+  ["pickerTarget", "pickerMode"].forEach(id => $(id).addEventListener("change", () => {
+    invalidatePickerPreview();
+    $("pickerStatus").textContent = "Cattura una nuova anteprima per questa scelta.";
+  }));
+  $("pickerCapture").addEventListener("click", async () => {
+    const target = $("pickerTarget").value;
+    if (!target) return;
+    resetPickerPreview();
+    $("pickerTarget").disabled = $("pickerMode").disabled = $("pickerRefresh").disabled = true;
+    $("pickerCapture").disabled = true;
+    $("pickerStatus").textContent = "Analisi locale in corso… Vision può richiedere tempo.";
+    try {
+      await pickerReset;
+      if (!$("screenPicker").open) return;
+      await state.api.capture_screen($("chatInput").value || "", target, $("pickerMode").value, true);
+    }
+    catch (_) { receiveScreenPreview({ ok: false, error: "Cattura non riuscita." }); }
+  });
+  $("pickerAttach").addEventListener("click", async () => {
+    if (!state.screenPreviewToken) return;
+    try {
+      if (await state.api.attach_screen_preview(state.screenPreviewToken)) {
+        state.pickerAttached = true; picker.close();
+      } else showToast("Anteprima scaduta. Cattura di nuovo.", "warn");
+    } catch (_) { showToast("Allegato non riuscito", "err"); }
   });
   $("screenChip").addEventListener("click", (e) => {
     if (e.target.closest("#screenChipClose")) return;
