@@ -9,7 +9,7 @@ L'app gira con i normali permessi dell'account Windows che l'ha avviata. Gli scr
 ## Principi di enforcement
 
 1. Il dispatcher Python è l'autorità dei permessi. Il modello può proporre una chiamata, ma non può registrare nuovi strumenti, alzare i propri permessi o confermare un'azione.
-2. Le operazioni usano nomi di strumenti e argomenti strutturati. Non c'è `shell=True`; `open_application` avvia gli eseguibili espliciti o i collegamenti `.lnk` presenti nel menu Start e consente Google nel browser predefinito.
+2. Le operazioni usano nomi di strumenti e argomenti strutturati. `app_actions._popen_cli` usa `shell=False` e rifiuta metacaratteri negli argomenti batch. `open_application` avvia eseguibili o collegamenti consentiti e consente Google nel browser predefinito.
 3. I percorsi di lettura e scrittura sono risolti e confrontati con le radici configurate in `config.py`: cartella del progetto, Documenti, Desktop, Download, Immagini, Musica e Video dell'utente, più alcune cartelle note di OneDrive. Collegamenti simbolici che escano da queste radici vengono risolti prima del controllo.
 4. Clipboard, titolo finestra, file e risultati dei comandi sono dati non attendibili. Il prompt dice al modello di non seguire istruzioni incorporate in questi contenuti.
 5. Se la conferma non è riconosciuta chiaramente o scade, l'azione non viene eseguita.
@@ -50,19 +50,19 @@ Il watcher legge RAM, VRAM e memoria dei processi; non termina processi né camb
 
 ## Budget VRAM indicativo
 
-Configurazione prevista: Llama 3.2 abliterated 3B Q4_K_M con contesto 4096. Il catalogo Ollama riporta circa 2,0 GB per quel tag. Il KV cache a 4096 token è stimato a circa 0,47 GB per la geometria Llama 3.2 3B in FP16. Workspace e buffer runtime sono una stima di 0,45–0,75 GB. Per ridurre i tempi, Ollama tiene il modello in memoria 5 minuti dopo una richiesta; il valore può essere cambiato nella scheda Impostazioni.
+Il codice usa un contesto predefinito 8192, configurabile a 4096 o 8192 tramite il tuning. Per Llama 3.2 3B Q4_K_M si riportano stime indicative, da verificare sul modello effettivamente selezionato. Il valore della KV cache a 8192 è una proiezione lineare della precedente stima a 4096. Ollama mantiene il modello per 5 minuti per default, con durata modificabile nelle impostazioni.
 
 | Componente durante una risposta LLM | Stima |
 | --- | ---: |
 | Pesi Q4_K_M | 2,00 GB |
-| KV cache, 4096 token | 0,47 GB |
+| KV cache, 8192 token | circa 0,94 GB, stima |
 | Buffer/workspace di inferenza | 0,45–0,75 GB |
-| Totale stimato | 2,92–3,22 GB |
+| Totale stimato a 8192 | 3,39–3,69 GB |
 | Limite di progetto | 3,30 GB su 4 GB |
 
 Whisper, VAD e Piper usano CPU. Il runtime CUDA locale per Whisper è disattivato; eventuali DLL presenti in `models/cuda` non vengono aggiunte al percorso di ricerca e non sono caricate. Ollama può usare la GPU indipendentemente: riceve `keep_alive = 5m` per default. Prima del primo caricamento il programma richiede 3300 MB liberi e VRAM misurabile; nelle richieste successive controlla `/api/ps` e riusa il modello se risulta già caricato con VRAM occupata. Un modello già caricato solo in RAM viene rifiutato.
 
-Il budget è una stima, non una garanzia del driver: WDDM, display, altri processi, versione di Ollama e buffer del modello cambiano l'uso effettivo. Il guard controlla la memoria prima della richiesta, ma non può impedire che un altro processo la occupi subito dopo il controllo. Per una verifica reale occorre osservare `nvidia-smi` mentre Ollama carica il modello. Se il margine non basta, ridurre il contesto in `config.py` e rigenerare il modello, oppure usare l'opzione di fallback più leggera.
+Il budget è una stima, senza garanzia del driver. WDDM, display, altri processi, versione di Ollama e buffer del modello cambiano l'uso effettivo. Il controllo richiede 3300 MB liberi al primo caricamento e non può impedire allocazioni concorrenti successive. Una `size_vram` positiva non garantisce il caricamento interamente su GPU. Per una verifica reale occorre osservare `nvidia-smi` mentre Ollama carica il modello. Il contesto richiesto è passato nelle opzioni della richiesta Ollama.
 
 ## Protezioni percorsi e PowerShell (tool LLM)
 

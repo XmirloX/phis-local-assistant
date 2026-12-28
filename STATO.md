@@ -2,6 +2,21 @@
 
 Aggiornato il 20 dicembre 2026.
 
+## Fase 2 — Blocco 1
+
+- B3 interrompe il turno quando il modello supera il limite di strumenti.
+- B6 conferma il consumo degli eventi della coda anche in caso di errore di scrittura.
+- B5 salva il contesto Ollama nelle impostazioni validate. Il valore predefinito è 8192, con 4096 selezionabile dal tuning.
+- B7 interrompe anche l’attesa degli header HTTP quando il socket è disponibile.
+- B10 serializza il salvataggio delle impostazioni su Windows e unisce gli aggiornamenti ai valori su disco.
+- B11 trattiene i frammenti ambigui di JSON fino alla classificazione del messaggio.
+- B15 evita l’apertura iniziale del microfono in modalità solo chat.
+- B13 isola gli errori del monitor finestre dal polling del registro.
+- B14 chiude normalmente la finestra se il tray non è disponibile. `pystray` resta opzionale.
+- Test automatici eseguiti con dati fittizi. Microfono, GPU, tray e Ollama reali restano da verificare.
+
+Le note storiche sotto riportano risultati e valori precedenti. Il badge del contesto usa il valore fornito dal backend, con 4096 come fallback del frontend.
+
 ## Fatto
 - **GUI e DPI (`launcher.py`, `requirements.txt`)**: migrato a `customtkinter==6.0.0` (installato in `.venv`), corretti `\\n` nel parsing log e streaming (`PHIS_CHAT`, `PHIS_CHAT_DELTA`, `PHIS_CHAT_RESET`), bolle chat auto-dimensionate, stato vuoto con 3 esempi, sidebar allargata (`Impostazioni` senza a capo), scrollbar scure, barra di stato in basso leggibile e verifica alle scale 100%, 125% e 150%.
 - **Backend e diagnostica ASR (`main.py`, `audio_io.py`, `config.py`)**: pre-roll VAD a `0.30` s (`320` ms), calibrazione microfono in RAM con proposta guadagno/soglia anti-clipping, controllo cambio/scollegamento dispositivo e conferma esplicita prima del salvataggio; `_transcribe()` spostato su thread dedicato `_asr_worker` tramite `_asr_queue` per non bloccare `stream.read()` e configurato con `initial_prompt` e `hotwords` da `ASSISTANT_NAME` / `WAKE_WORDS`; frasi senza wake word registrate nel Registro tecnico (`[ASR ignorato]`) senza sporcare la chat.
