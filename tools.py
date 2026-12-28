@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import tempfile
 import time
+import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
@@ -592,6 +593,9 @@ def _launch_resolution(resolution: dict[str, str]) -> tuple[bool, str]:
             subprocess.Popen([str(path)], shell=False)
             return True, f"Avviata applicazione: {label}."
         if kind in {"uri", "lnk"}:
+            if kind == "uri" and not re.fullmatch(
+                    r"ms-(?:settings|paint|windows-store):[^\s]*", target, re.I):
+                return False, "URI applicazione non consentito."
             os.startfile(target)
             return True, f"Avviata applicazione: {label}."
     except OSError as exc:
@@ -1202,21 +1206,39 @@ def _find_brave_executable() -> str | None:
     return str(candidate) if candidate.exists() else None
 
 
+def _validated_web_url(value: str) -> str | None:
+    if not value or re.search(r"[\s\\\x00-\x1f\x7f]", value):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        if (parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        _ = parsed.port
+    except ValueError:
+        return None
+    return value
+
+
 def open_url(target: str, engine: str = "auto") -> str:
     value = str(target or "").strip()[:500]
     if not value:
         raise ToolError("Indica un URL o il testo da cercare.")
+    if re.match(r"^[a-z][a-z0-9+.-]*:", value, re.I) and not re.match(r"^https?://", value, re.I):
+        raise ToolError("Sono consentiti solo URL HTTP o HTTPS.", code="PERMISSION_DENIED")
     engine = str(engine or "auto").strip().lower()
     if not re.match(r"^(?:https?://|www\.)", value, re.I):
         base = {
             "brave": "https://search.brave.com/search?q=",
             "google": "https://www.google.com/search?q=",
         }.get(engine, "https://www.google.com/search?q=")
-        url = base + value.replace(" ", "%20")
+        url = base + urllib.parse.quote(value, safe="")
         label = {"brave": "Brave", "google": "Google"}.get(engine, "il browser predefinito")
     else:
         url = value if value.lower().startswith("http") else f"https://{value}"
         label = "il browser predefinito"
+    if not _validated_web_url(url):
+        raise ToolError("URL web non valido.", code="PERMISSION_DENIED")
     terms = _browser_window_terms(value)
     found = _find_open_page_window(terms)
     if found is not None:
@@ -1243,7 +1265,10 @@ def write_text_file(path: str, content: str) -> str:
     return f"File scritto: {target} ({len(content.encode('utf-8'))} byte)."
 
 
-def type_text(text: str) -> str:
+def type_text(text: str, *, _authorized: bool = False) -> str:
+    if not _authorized:
+        raise ToolError("Digitazione consentita solo dopo conferma del dispatcher.",
+                        code="PERMISSION_DENIED")
     value = str(text)
     _hwnd, _title, proc_name, _pid = active_window_info()
     if _is_terminal_process(proc_name):
@@ -1375,6 +1400,8 @@ def dispatch_tool(name: str, arguments: dict[str, Any], confirm: Confirmation) -
         raise ToolError("Strumento non disponibile.")
     if not isinstance(arguments, dict):
         raise ToolError("Argomenti strumento non validi.")
+    if set(arguments) - set(_TOOL_PARAM_PROPERTIES.get(name, {})):
+        raise ToolError("Parametri non consentiti per lo strumento.", code="PERMISSION_DENIED")
     if not is_owner_account():
         try:
             lock_computer()
@@ -1428,6 +1455,8 @@ def dispatch_tool(name: str, arguments: dict[str, Any], confirm: Confirmation) -
         preview = f"Azione critica: {name}. Destinazione/comando esatto: {arguments}. Confermi due volte?"
         if not confirm(3, preview):
             return "Azione critica annullata: doppia conferma non ricevuta."
+    if name == "type_text":
+        return type_text(arguments["text"], _authorized=True)
     return handler(**arguments)
 
 

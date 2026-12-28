@@ -283,7 +283,19 @@ def _send_vk(vk: int) -> None:
 
 
 def _open_uri(uri: str) -> None:
+    allowed = re.match(r"^(?:ms-settings:|spotify:|discord://|ms-teams:|msteams:)", uri, re.I)
+    if not allowed and not _is_teams_url(uri):
+        raise ValueError("URI non consentito.")
     os.startfile(uri)
+
+
+def _is_teams_url(uri: str) -> bool:
+    if not tools._validated_web_url(uri):
+        return False
+    from urllib.parse import urlsplit
+    parsed = urlsplit(uri)
+    return parsed.scheme.lower() == "https" and parsed.hostname in {
+        "teams.microsoft.com", "teams.live.com"}
 
 
 _CMD_META_RE = re.compile(r'[&|^%<>!"\r\n\x00]')
@@ -446,6 +458,8 @@ def _act_browser_open_url(params: dict[str, Any]) -> dict[str, Any]:
     label = (CATALOG["search_engines"].get(engine_key) or {}).get("label", browser)
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
+    if not tools._validated_web_url(url):
+        return _result("browser.open_url", False, error="URL web non valido.")
     title = _reuse_browser_window(url)
     if title:
         return _result("browser.open_url", True,
@@ -581,6 +595,16 @@ def _code_executable() -> str | None:
     return None
 
 
+def _safe_vscode_target(path: Path) -> Path | None:
+    try:
+        resolved = tools._within_roots(path, config.ALLOWED_READ_ROOTS)
+        if any(part.casefold() == ".runtime" for part in resolved.parts):
+            return None
+        return resolved if resolved.exists() else None
+    except (OSError, RuntimeError, tools.ToolError):
+        return None
+
+
 def _resolve_vscode_target(target: str) -> tuple[str | None, str | None]:
     """Risolve un progetto/cartella/file per VS Code.
 
@@ -591,18 +615,19 @@ def _resolve_vscode_target(target: str) -> tuple[str | None, str | None]:
     projects = {config.normalize_app_key(k): v
                 for k, v in CATALOG["vscode_projects"].items()}
     if key in projects:
-        path = Path(projects[key]).expanduser()
-        if path.exists():
+        path = _safe_vscode_target(Path(projects[key]).expanduser())
+        if path is not None:
             return str(path), target
         return None, f"progetto «{target}» (percorso non trovato: {projects[key]})"
-    candidate = Path(target).expanduser()
-    if candidate.exists():
+    candidate = _safe_vscode_target(Path(target).expanduser())
+    if candidate is not None:
         return str(candidate), candidate.name
     wanted = key
     for root in config.ALLOWED_READ_ROOTS:
         direct = root / target
-        if direct.is_dir():
-            return str(direct), direct.name
+        safe_direct = _safe_vscode_target(direct)
+        if safe_direct is not None and safe_direct.is_dir():
+            return str(safe_direct), safe_direct.name
         visited = 0
         for current, dirs, _files in os.walk(root):
             visited += 1
@@ -613,7 +638,9 @@ def _resolve_vscode_target(target: str) -> tuple[str | None, str | None]:
                                     ".runtime", "models"}]
             for dirname in dirs:
                 if config.normalize_app_key(dirname) == wanted:
-                    return str(Path(current, dirname)), dirname
+                    found = _safe_vscode_target(Path(current, dirname))
+                    if found is not None:
+                        return str(found), dirname
             if len(Path(current).relative_to(root).parts) >= 5:
                 dirs[:] = []
     return None, None
@@ -702,8 +729,8 @@ def _act_teams_open(_params: dict[str, Any]) -> dict[str, Any]:
 
 def _act_teams_meeting(params: dict[str, Any]) -> dict[str, Any]:
     url = str(params.get("url", "")).strip()
-    if not url:
-        return _result("teams.meeting", False, error="Manca il link della riunione.")
+    if not _is_teams_url(url):
+        return _result("teams.meeting", False, error="Link Teams non valido.")
     try:
         _open_uri(url)
     except OSError as exc:

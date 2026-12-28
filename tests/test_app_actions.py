@@ -258,6 +258,7 @@ class ExecuteTests(unittest.TestCase):
             project_dir.mkdir()
             with mock.patch.dict(app_actions.CATALOG["vscode_projects"],
                                  {"phis": str(project_dir)}, clear=False), \
+                 mock.patch.object(app_actions.config, "ALLOWED_READ_ROOTS", (Path(tmp),)), \
                  mock.patch.object(app_actions, "_code_executable",
                                    return_value="C:\\code.cmd"), \
                  mock.patch.object(app_actions, "_popen_cli") as popen:
