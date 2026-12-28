@@ -213,8 +213,8 @@ class TestProjectProtections(unittest.TestCase):
 
     def test_powershell_allows_read_only_whitelist(self):
         self.assertEqual(tools._powershell_level("Get-Date"), 1)
-        self.assertEqual(tools._powershell_level("Get-Process -Name python"), 1)
-        self.assertEqual(tools._powershell_level("Get-Service Spooler"), 1)
+        self.assertEqual(tools._powershell_level("Get-Process -Id 123"), 1)
+        self.assertEqual(tools._powershell_level("Get-Service -Name Spooler"), 1)
         self.assertEqual(tools._powershell_level("Get-NetAdapter"), 1)
         with mock.patch.object(subprocess, "run") as run_mock:
             run_mock.return_value = subprocess.CompletedProcess([], 0, stdout="ok", stderr="")

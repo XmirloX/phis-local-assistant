@@ -7,7 +7,6 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 import time
@@ -157,19 +156,13 @@ def schemas_for_command(command: str) -> list[dict[str, Any]] | None:
             return bundle_schemas(bundle)
     return list(TOOL_SCHEMAS)
 
-_READ_ONLY_PS = {"Get-Process", "Get-Service", "Get-ComputerInfo", "Get-Date", "Get-Location", "Get-Command", "Get-NetAdapter", "Get-NetIPAddress", "Get-NetRoute"}
-_READ_ONLY_PS_CF = {name.casefold() for name in _READ_ONLY_PS}
-_CRITICAL_PS = re.compile(
-    r"(?i)(remove-item\b|clear-(?:content|item)\b|format-(?:volume|disk)\b|"
-    r"clear-disk\b|initialize-disk\b|(?:^|\s)(?:reg(?:\.exe)?\s+(?:add|delete|import)|"
-    r"shutdown(?:\.exe)?\b|restart-computer\b|stop-computer\b|"
-    r"set-executionpolicy\b|(?:new|set|remove)-itemproperty\b.*(?:HKLM:|HKCU:|Registry::|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER))"
-    r")"
-)
-_FORBIDDEN_PS_SYNTAX = re.compile(r"[;|&`$<>\n\r{}()]|\b(?:Invoke-Expression|IEX|EncodedCommand|FromBase64String)\b", re.I)
-_FORBIDDEN_PS_PARAMS = re.compile(
-    r"(?i)(?:^|\s)-(?:OutFile|OutputPath|Destination|Credential|Path|LiteralPath|FilePath|Export|InputObject|ScriptBlock|ArgumentList)\b"
-)
+_POWERSHELL_OPERATIONS = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in (
+    r"Get-Process(?:[ \t]+-Id[ \t]+[1-9][0-9]{0,8})?",
+    r"Get-Service(?:[ \t]+-Name[ \t]+[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?",
+    r"Get-Date", r"Get-Location", r"Get-NetAdapter",
+    r"Get-NetIPAddress(?:[ \t]+-AddressFamily[ \t]+(?:IPv4|IPv6))?",
+    r"Get-NetRoute",
+))
 
 
 class ToolError(RuntimeError):
@@ -1294,51 +1287,10 @@ def terminate_process(pid: int) -> str:
         raise ToolError(f"Impossibile terminare PID {pid}: {exc}") from exc
 
 
-def _check_ps_arguments(command: str) -> None:
-    """Rifiuta argomenti PowerShell che tentano di riferirsi a percorsi bloccati o traversal '..'."""
-    try:
-        tokens = shlex.split(command, posix=False)
-    except ValueError as exc:
-        raise ToolError(f"Argomenti PowerShell non validi: {exc}") from exc
-    for raw_token in tokens[1:]:
-        token = raw_token.strip().strip("\"'")
-        if not token or token.startswith("-"):
-            continue
-        # Controlla segmenti separati da / o \ per traversal '..' e nomi bloccati.
-        parts = [p for p in re.split(r"[\\/]+", token) if p]
-        for part in parts:
-            if part == "..":
-                raise ToolError("Argomento PowerShell bloccato: percorso relativo '..' non consentito.", code="PERMISSION_DENIED")
-            if _is_blocked_name(part):
-                raise ToolError("Argomento PowerShell bloccato: riferimento a file o cartella protetti.", code="PERMISSION_DENIED")
-        # Se il token nomina una cartella protetta del progetto (relativa a ROOT o assoluta).
-        if parts and _normalize_segment(parts[0]) in config.BLOCKED_PROJECT_DIR_NAMES:
-            raise ToolError("Argomento PowerShell bloccato: cartella di progetto protetta.", code="PERMISSION_DENIED")
-        # Controlla risoluzione completa (inclusi eventuali symlink e percorsi assoluti).
-        if any(sep in token for sep in ("\\", "/", ":")) or "." in token:
-            if _is_blocked_path(token):
-                raise ToolError("Argomento PowerShell bloccato: percorso protetto.", code="PERMISSION_DENIED")
-            candidate = config.ROOT / token
-            if not Path(token).is_absolute() and _is_blocked_path(candidate):
-                raise ToolError("Argomento PowerShell bloccato: percorso protetto.", code="PERMISSION_DENIED")
-
-
 def _powershell_level(command: str) -> int:
-    if len(command) > config.MAX_POWERSHELL_CHARS or not command.strip():
-        raise ToolError(f"Comando non valido o oltre {config.MAX_POWERSHELL_CHARS} caratteri.")
-    if _FORBIDDEN_PS_SYNTAX.search(command):
-        raise ToolError("Sono rifiutati script multi-comando, operatori, espansioni e invocazioni dinamiche.", code="PERMISSION_DENIED")
-    match = re.match(r"^\s*([A-Za-z]+-[A-Za-z][\w-]*)\b", command)
-    if not match:
-        raise ToolError("Comando PowerShell non consentito: è permessa solo la whitelist di sola lettura (niente alias).", code="PERMISSION_DENIED")
-    cmdlet = match.group(1)
-    if cmdlet.lower() == "start-process":
-        raise ToolError("Start-Process è bloccato; per aprire un'app usa open_application.", code="PERMISSION_DENIED")
-    if cmdlet.casefold() not in _READ_ONLY_PS_CF:
-        raise ToolError(f"Comando PowerShell non consentito: «{cmdlet}» non è nella whitelist di sola lettura.", code="PERMISSION_DENIED")
-    if _FORBIDDEN_PS_PARAMS.search(command):
-        raise ToolError("Parametro PowerShell non consentito nella whitelist di sola lettura.", code="PERMISSION_DENIED")
-    _check_ps_arguments(command)
+    if (len(command) > config.MAX_POWERSHELL_CHARS
+            or not any(pattern.fullmatch(command.strip(" " + chr(9))) for pattern in _POWERSHELL_OPERATIONS)):
+        raise ToolError("Operazione PowerShell o parametri non consentiti.", code="PERMISSION_DENIED")
     return 1
 
 
