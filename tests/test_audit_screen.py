@@ -6,6 +6,16 @@ import screen_context
 
 
 class ScreenAuditTests(unittest.TestCase):
+    def test_nontext_clipboard_is_not_overwritten(self):
+        clip = mock.Mock()
+        clip.paste.return_value = ""
+        with mock.patch.dict(sys.modules, {"pyperclip": clip}), \
+                mock.patch.object(screen_context, "_foreground_hwnd", return_value=1), \
+                mock.patch.object(screen_context, "_send_ctrl_c") as send:
+            self.assertIsNone(screen_context._read_selection(1))
+        send.assert_not_called()
+        clip.copy.assert_not_called()
+
     def test_ocr_passes_image_in_memory(self):
         image = mock.Mock(size=(10, 10))
         image.save.side_effect = lambda stream, fmt: stream.write(b"png")

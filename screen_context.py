@@ -339,6 +339,9 @@ def _read_selection(target_hwnd: int) -> str | None:
         saved = pyperclip.paste()
     except Exception:
         return None
+    if not saved:
+        # An empty text result can also mean the clipboard holds non-text data.
+        return None
     previous_foreground = _foreground_hwnd()
     focused = previous_foreground == target_hwnd
     # Default: mai rubare il focus (niente SW_RESTORE/SetForegroundWindow) per
