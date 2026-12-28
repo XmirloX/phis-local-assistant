@@ -1689,12 +1689,32 @@ def _answer(
         sentence_buffer = SentenceStreamBuffer()
         speech_guard = _JsonSpeechGuard()
         audio.begin_speech_stream()
+        held_text: list[str] = []
+        holding = False
 
-        def on_content(delta: str) -> None:
+        def publish(delta: str) -> None:
+            if not delta:
+                return
             _emit_chat_delta(delta)
             for sentence in sentence_buffer.feed(delta):
                 if speech_guard.allow(sentence):
                     audio.queue_speech_sentence(sentence)
+
+        def on_content(delta: str) -> None:
+            nonlocal holding
+            if holding:
+                held_text.append(delta)
+                return
+            # A tool call may arrive as fragmented JSON or a Markdown fence.
+            # Hold the ambiguous suffix until the completed message is classified.
+            positions = [pos for char in ("{", "`") if (pos := delta.find(char)) >= 0]
+            if positions:
+                split = min(positions)
+                publish(delta[:split])
+                held_text.append(delta[split:])
+                holding = True
+            else:
+                publish(delta)
 
         print("PHIS_STATUS:SYNTHESIZING | Elaboro la risposta…", flush=True)
         try:
@@ -1724,6 +1744,8 @@ def _answer(
                 continue
         messages.append(message)
         if not tool_calls:
+            if disguised is None and held_text:
+                publish("".join(held_text))
             streamed_content = str(message.get("content") or "").strip()
             answer = _sanitize_reply(streamed_content) or "Non ho ricevuto una risposta testuale."
             remaining = sentence_buffer.finish() if streamed_content else []
