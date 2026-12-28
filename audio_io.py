@@ -540,7 +540,8 @@ class AudioEngine:
                 except Exception as exc:
                     if cancel_event.is_set():
                         break
-                    print(f"\n[{config.ASSISTANT_NAME}, TTS non disponibile: {exc}]\n{sentence}", flush=True)
+                    print(f"\n[{config.ASSISTANT_NAME}, TTS non disponibile: {config.log_line(exc)}] "
+                          f"{config.log_line(sentence)}", flush=True)
         finally:
             try:
                 sd.stop()

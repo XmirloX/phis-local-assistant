@@ -1070,22 +1070,22 @@ class Api:
                                 "tts": self._last_tts, "turn": self._last_turn}})
 
     def _process_status_line(self, line: str) -> None:
-        if "PHIS_AUDIO:DEVICE_FALLBACK" in line:
+        if line.startswith("PHIS_AUDIO:DEVICE_FALLBACK"):
             self._emit({"type": "device_fallback"})
             return
-        if "PHIS_MODEL:WHISPER_READY" in line:
+        if line.startswith("PHIS_MODEL:WHISPER_READY"):
             self._whisper_state = "pronto"
-        elif "PHIS_MODEL:PIPER_READY" in line:
+        elif line.startswith("PHIS_MODEL:PIPER_READY"):
             self._piper_state = "pronto"
-        elif "PHIS_MODEL:WARMUP |" in line:
+        elif line.startswith("PHIS_MODEL:WARMUP |"):
             self._ollama_state = "caricamento"
-        elif "PHIS_MODEL:READY" in line:
+        elif line.startswith("PHIS_MODEL:READY"):
             self._ollama_state = "pronto"
-        elif "PHIS_MODEL:WARMUP_ERROR" in line:
+        elif line.startswith("PHIS_MODEL:WARMUP_ERROR"):
             self._ollama_state = "non pronto"
-        elif "PHIS_MODEL:WARMUP_SKIPPED" in line:
+        elif line.startswith("PHIS_MODEL:WARMUP_SKIPPED"):
             self._ollama_state = "al bisogno"
-        elif "PHIS_MODEL:AUDIO_WARMUP_ERROR" in line:
+        elif line.startswith("PHIS_MODEL:AUDIO_WARMUP_ERROR"):
             if "WHISPER_READY" in line:
                 self._whisper_state = "non pronto"
             if "PIPER_READY" in line:
@@ -1096,11 +1096,11 @@ class Api:
                              ("PHIS_METRIC:OLLAMA seconds=", "_last_ollama"),
                              ("PHIS_METRIC:TTS seconds=", "_last_tts"),
                              ("PHIS_METRIC:TURN seconds=", "_last_turn")):
-            if prefix in line:
+            if line.startswith(prefix):
                 setattr(self, attr, line.split("seconds=", 1)[-1].strip())
                 self._emit_footer()
                 return
-        if "PHIS_SETTINGS:MODEL" in line:
+        if line.startswith("PHIS_SETTINGS:MODEL"):
             model = line.split("|", 1)[-1].strip()
             self._emit({"type": "model_saved", "model": model})
             return

@@ -648,7 +648,7 @@ def _wait_confirmation(audio: AudioEngine, positive: set[str], negative: set[str
 def _request_confirmation(audio: AudioEngine, level: int, preview: str) -> bool:
     chat_mode = audio.microphone_locked()
     hint = ("Scrivi" if chat_mode else "Di'") + " sì, confermo oppure procedi entro dieci secondi."
-    print("\nCONFERMA RICHIESTA\n" + preview + "\n", flush=True)
+    print("\nCONFERMA RICHIESTA\n" + config.log_line(preview) + "\n", flush=True)
     visible_preview = " ".join(preview.splitlines())
     if level == 2:
         audio.speak(preview + " " + hint)
@@ -1532,7 +1532,7 @@ def _run_catalog_action(
         print(f"PHIS_STATUS:EXECUTING | Catalogo «{action_id}»: attesa conferma livello {level}.", flush=True)
         if not _request_confirmation(audio, level, preview):
             return direct_answer("Azione annullata.")
-    print(f"PHIS_STATUS:EXECUTING | Catalogo «{action_id}» {params}.", flush=True)
+    print(f"PHIS_STATUS:EXECUTING | Catalogo «{action_id}» {config.log_line(params)}.", flush=True)
     result = app_actions.execute(action_id, params, transcript=command)
     if result["ok"]:
         return direct_answer(str(result.get("messaggio") or "Azione eseguita."))
@@ -1778,8 +1778,8 @@ def _answer(
                 except json.JSONDecodeError:
                     arguments = {}
             args_preview = json.dumps(arguments, ensure_ascii=False)[:300]
-            print(f"PHIS_TOOL | {name} {args_preview}", flush=True)
-            print(f"PHIS_STATUS:EXECUTING | {name}", flush=True)
+            print(f"PHIS_TOOL | {config.log_line(name)} {args_preview}", flush=True)
+            print(f"PHIS_STATUS:EXECUTING | {config.log_line(name)}", flush=True)
             tool_result = tools.dispatch_tool_structured(
                 name, arguments,
                 lambda level, preview: _request_confirmation(audio, level, preview))
@@ -1788,13 +1788,13 @@ def _answer(
             ok = (tool_result.ok and not result_text.startswith(
                 ("Azione annullata", "Azione critica annullata", "Digitazione annullata")))
             print(f"PHIS_TOOL_RESULT | {eff_name} -> "
-                  f"{'ok' if ok else tool_result.error_code or 'annullato'}: {result_text[:200]}",
+                  f"{'ok' if ok else tool_result.error_code or 'annullato'}: {config.log_line(result_text[:200])}",
                   flush=True)
             if not tool_result.ok:
                 # Log contestuale: comando, tool, codice errore e ritentabilita'.
-                print(f"PHIS_TOOL_ERROR | turno=\"{command[:120]}\" tool={eff_name} "
+                print(f"PHIS_TOOL_ERROR | turno=\"{config.log_line(command[:120])}\" tool={eff_name} "
                       f"code={tool_result.error_code} retryable={tool_result.retryable} "
-                      f"details=\"{(tool_result.details or '')[:200]}\"", flush=True)
+                      f"details=\"{config.log_line((tool_result.details or '')[:200])}\"", flush=True)
                 error_memory.record_failure(
                     eff_name, f"{tool_result.error_code}: {tool_result.details or ''}")
             messages.append({"role": "tool", "tool_name": eff_name,
@@ -1802,7 +1802,7 @@ def _answer(
 
 
 def _handle_sentinel(text: str, audio: AudioEngine) -> None:
-    print(f"\n{config.ASSISTANT_NAME}: {text}", flush=True)
+    print(f"\n{config.ASSISTANT_NAME}: {config.log_line(text)}", flush=True)
     audio.speak(text)
 
 
@@ -2041,7 +2041,7 @@ def main() -> int:
         audio.set_turn_tts_start_callback(
             lambda synth_at, metrics=turn_metrics: metrics.__setitem__("tts_start_perf", synth_at)
         )
-        print(f"\nTu: {transcript}")
+        print(f"\nTu: {config.log_line(transcript)}")
         _emit_chat("user", transcript)
         if via_typed:
             print("PHIS_STATUS:PROCESSING | Messaggio scritto ricevuto; elaboro la richiesta.", flush=True)
@@ -2080,13 +2080,13 @@ def main() -> int:
                     answer = "Ollama non è avviato. Avvialo dal menu Start."
                 else:
                     answer = error
-                print(f"PHIS_STATUS:TURN_ERROR | {error[:160]}", flush=True)
+                print(f"PHIS_STATUS:TURN_ERROR | {config.log_line(error[:160])}", flush=True)
         if config.STOP_FILE.exists():
             _emit_turn_metric(turn_metrics, turn_index, "cancelled")
             audio.set_turn_first_audio_callback(None)
             audio.set_turn_tts_start_callback(None)
             return True
-        print(f"\n{config.ASSISTANT_NAME}: {answer}\n", flush=True)
+        print(f"\n{config.ASSISTANT_NAME}: {config.log_line(answer)}\n", flush=True)
         _emit_chat("assistant", answer)
         if not response_streamed:
             audio.speak(answer)
@@ -2219,11 +2219,11 @@ def main() -> int:
                 capture_timing = {}
             if _is_repetitive_hallucination(transcript):
                 print("PHIS_STATUS:IGNORED | Trascrizione scartata: ripetizione eccessiva, probabile rumore.", flush=True)
-                print(f"[ASR ignorato] {transcript.strip()[:200]}", flush=True)
+                print(f"[ASR ignorato] {config.log_line(transcript.strip()[:200])}", flush=True)
                 continue
             if _is_whisper_hallucination(transcript):
                 print("PHIS_STATUS:IGNORED | Trascrizione scartata: probabile allucinazione Whisper.", flush=True)
-                print(f"[ASR ignorato] {transcript.strip()[:200]}", flush=True)
+                print(f"[ASR ignorato] {config.log_line(transcript.strip()[:200])}", flush=True)
                 continue
             fixed_transcript = _fix_asr_first_word(transcript)
             if fixed_transcript != transcript:
@@ -2236,7 +2236,7 @@ def main() -> int:
                     followup_until = 0.0
                 else:
                     print("PHIS_STATUS:IGNORED | Voce sentita, ma non ho riconosciuto la parola «Phis». Prova «Fìs».", flush=True)
-                    print(f"[ASR ignorato] {transcript.strip()}", flush=True)
+                    print(f"[ASR ignorato] {config.log_line(transcript.strip())}", flush=True)
                     continue
             mem_state["busy"] = True
             try:

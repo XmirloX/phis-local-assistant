@@ -148,8 +148,13 @@ def _validated_settings(raw: object) -> dict[str, object]:
 def _load_user_settings() -> dict[str, object]:
     try:
         return _validated_settings(json.loads(SETTINGS_PATH.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return dict(_DEFAULT_USER_SETTINGS)
+
+
+def log_line(value: object) -> str:
+    """Keep untrusted text on one log line, away from protocol markers."""
+    return " ".join(str(value).splitlines()).replace("\x1b", "")
 
 
 USER_SETTINGS = _load_user_settings()
