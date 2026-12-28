@@ -429,6 +429,8 @@ def _event_writer_loop() -> None:
             _write_event(record)
         except OSError:
             pass
+        finally:
+            _EVENT_QUEUE.task_done()
 
 
 def start_event_writer() -> None:
