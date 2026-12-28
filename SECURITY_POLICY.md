@@ -36,6 +36,11 @@ La lista comprende `Get-Process` con eventuale `-Id`, `Get-Service` con eventual
 
 ## Conferme vocali e limiti
 
+Le conferme usano solo il testo della risposta, escludendo il contesto dello
+schermo allegato. Gli eventi estranei vengono restituiti alla coda. La
+conferma resta esposta a chiunque possa usare la sessione o il microfono.
+L’anteprima è mostrata anche nello stato dell’interfaccia.
+
 La conferma vocale è un'interazione esplicita, non un'autenticazione biometrica. Chiunque sia udibile dal microfono può pronunciare la conferma. La voce sintetica annuncia il testo prima di procedere; la conferma non è valida se il riconoscimento non rileva una frase prevista. Le azioni di livello 3 restano bloccate per default. Il controllo `mirko` verifica soltanto quale account Windows ha avviato il programma; non rileva i cambi di parlante all'interno di quella sessione.
 
 Clipboard e file possono contenere dati personali o credenziali: quando la richiesta li nomina, Phis li passa al modello locale per la risposta. Il contenuto rimane in memoria durante il turno, ma il programma non promette isolamento da log o dump gestiti da Windows/Ollama.

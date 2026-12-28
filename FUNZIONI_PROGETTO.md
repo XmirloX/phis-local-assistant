@@ -2,6 +2,15 @@
 
 Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le funzioni presenti nel codice, il flusso di avvio e i limiti delle azioni. Aggiornato il 20 dicembre 2026.
 
+## Aggiornamenti dopo l’audit
+
+- `main._wait_confirmation` accetta risposte esplicite, separa il testo scritto dal contesto allegato e restituisce gli eventi estranei alla coda.
+- `main._INTERACTIVE_ACTIVE` segnala i turni interattivi alle chiamate Ollama in background. La golden suite si interrompe quando serve la precedenza all’utente.
+- `memory_store.load_consolidation_cursor` e `save_consolidation_cursor` conservano in `data/consolidation_cursor.json` l’offset del log già elaborato. L’estrazione non valida non lo avanza.
+- `screen_context._ocr_image` passa il PNG in memoria a `screen_ocr.ps1` tramite stdin. Il ripristino degli appunti verifica che il testo non sia cambiato.
+- `main._budget_history` stima il budget del contesto e rimuove turni interi quando necessario. La stima non sostituisce il tokenizer del modello.
+- `analyze_metrics.grouped_event_metrics` raggruppa tempi per ingresso, percorso e uso dello schermo senza stampare il testo delle richieste.
+
 ## Flusso principale
 
 1. `setup.ps1` prepara `.venv`, installa le dipendenze, scarica i modelli audio e crea/verifica il modello gestito da Phis in Ollama. Whisper, VAD e Piper usano CPU; il modello conversazionale Ollama può usare la GPU.
@@ -190,7 +199,7 @@ Strumenti esposti a Ollama: `read_clipboard`, `active_window_title`, `list_open_
 ### `app_actions.py` — catalogo azioni deterministiche
 
 - `_load_catalog_config()`: fonde i default interni con `app_actions.json` (pagine impostazioni, progetti VS Code, motori di ricerca/browser, siti noti, frasi media); JSON assente/invalido → warning `PHIS_STATUS:WARNING` e solo default, mai crash.
-- `_send_vk(vk)` / `_popen_cli(exe, args)`: tasti multimediali Windows (`keybd_event`) e lancio eseguibili/`.cmd` con quoting sicuro (`list2cmdline`).
+- `_send_vk(vk)` / `_popen_cli(exe, args)`: tasti multimediali Windows (`keybd_event`) e lancio di eseguibili `.exe` con argomenti separati. I batch sono bloccati.
 - `_browser_exe(browser, allow_launch_fallback)` / `_browser_search_url()` / `_reuse_browser_window()`: risoluzione browser (PATH/App Paths/`open_app` come fallback) e riuso delle finestre già aperte come `open_url`.
 - Azioni registrate in `_ACTIONS` (tutte livello 1, pronte per livelli 2-3): `settings.open_page` (URI `ms-settings:`), `browser.open|search|open_url|new_tab|incognito`, `spotify.open|search` (`spotify:search:`; "riproduci X" apre la ricerca con messaggio onesto, niente playback diretto), `media.play_pause|next|prev|vol_up|vol_down|mute` (tasti VK multimediali), `vscode.open|new_window|open_target` (`code`, progetti noti + ricerca cartelle sotto `ALLOWED_READ_ROOTS`), `discord.open` (`open_app` → `discord://`), `teams.open|meeting` (`ms-teams:`/`msteams:` e URL meetup-join).
 - `match_intent(command) -> (action_id, params) | None`: riconoscimento frasi ancorato (regex sul testo + frasi media esatte dopo normalizzazione con filler rimossi); `None` lascia il comando ai fast-path esistenti o a Ollama.

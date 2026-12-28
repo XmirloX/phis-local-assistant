@@ -69,6 +69,10 @@ Test: `python -m unittest tests.test_tuning` (rollback su errori, freeze, limiti
 
 ## Misurazioni dei turni
 
+Per confrontare voce, chat, risposte dirette e richieste al modello, usa anche
+`.\.venv\Scripts\python.exe .\analyze_metrics.py --events .\data\events.jsonl`.
+Le versioni precedenti del registro eventi possono apparire nel gruppo `unknown`.
+
 Il log registra una riga `PHIS_TURN_METRIC` per ogni richiesta riconosciuta. La riga contiene solo tempi e stato, senza trascrizione o testo della richiesta. Include fine del parlato, attesa VAD, ASR, preparazione con controllo GPU, primo output e fine generazione Ollama, primo audio Piper e fine turno. Il dato principale è `speech_end_to_first_audio_s`, cioè il tempo dalla fine rilevata del parlato al primo avvio della riproduzione di Phis; la fine del parlato è stimata dall'ultimo frame VAD positivo. Il launcher e `main.py` forzano UTF-8 sull'output Python e decodificano il log in modo incrementale; se `phis.log` contiene byte legacy non UTF-8, lo conserva rinominandolo `phis-legacy-*.log` e crea un log UTF-8 nuovo. Il corpo JSON inviato a Ollama viene codificato in UTF-8. Per calcolare mediana e valore peggiore delle fasi:
 
     .\.venv\Scripts\python.exe .\analyze_metrics.py
@@ -90,3 +94,7 @@ Arresta Phis e sposta o copia **l'intera** cartella `phis-local`, inclusi `model
     .\uninstall.ps1
 
 Poi elimina la cartella `phis-local`. Il programma rimuove il proprio tag Ollama; Ollama come applicazione resta installato. Se il modello base era già presente prima del setup, non viene rimosso.
+
+La rimozione automatica accetta solo `phis-uncensored` e
+`phis-uncensored:latest`. Per nomi personalizzati o basi temporanee, controlla
+i marker e gestisci i tag manualmente.

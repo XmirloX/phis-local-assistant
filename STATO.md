@@ -2,6 +2,17 @@
 
 Aggiornato il 20 dicembre 2026.
 
+## Correzioni dopo l’audit
+
+- A1/A10 separano il testo delle conferme dal contesto allegato, preservano gli eventi estranei e mostrano l’anteprima nello stato della UI.
+- A2/A3 danno precedenza ai turni interattivi e rifiutano suite golden vuote o non valide.
+- A4/A5 evitano il ripristino indiscriminato degli appunti e inviano le immagini OCR in memoria a PowerShell.
+- A6/A7 salvano il cursore di consolidamento e mantengono l’offset se l’estrazione non è valida.
+- A8/A9 gestiscono impostazioni UTF-8 danneggiate e ancorano il parsing dei marker all’inizio della riga.
+- A11 limita la rimozione automatica al tag predefinito. I tag personalizzati e le basi temporanee richiedono verifica manuale.
+- P3–P9 e A12 includono una breve cache della verifica di residenza GPU, un budget stimato per lo storico, polling adattivo, metriche raggruppabili e inizializzazione audio differita in modalità chat.
+- Le verifiche automatiche usano simulazioni. L’OCR Windows, il microfono, la GPU e Ollama richiedono ancora una prova reale.
+
 ## Fase 2 — Sicurezza
 
 - B2 limita le scritture dei tool a documenti TXT e CSV consentiti fuori dal progetto e blocca la rimozione ricorsiva di cartelle.
