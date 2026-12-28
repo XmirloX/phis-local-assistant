@@ -264,5 +264,187 @@ class TestProjectProtections(unittest.TestCase):
                 self.assertEqual(result.error_code, "PERMISSION_DENIED")
 
 
+class TestSensitiveAppsAndTerminalTyping(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _make_fake_lnk(self, name: str, embedded_target: str) -> Path:
+        lnk = self.tmp_dir / name
+        lnk.write_bytes(b"\x4c\x00\x00\x00" + embedded_target.encode("utf-16-le") + b"\x00\x00")
+        return lnk
+
+    def test_sensitive_apps_require_confirmation(self):
+        sensitive_aliases = {
+            "cmd": "cmd.exe",
+            "prompt dei comandi": "cmd.exe",
+            "terminale": "wt.exe",
+            "windows terminal": "wt.exe",
+            "powershell": "powershell.exe",
+            "pwsh": "pwsh.exe",
+            "git bash": "git-bash.exe",
+            "wsl": "wsl.exe",
+            "regedit": "regedit.exe",
+            "registro di sistema": "regedit.exe",
+        }
+        launched = []
+        with mock.patch.dict(config.APP_ALIASES, sensitive_aliases, clear=False), \
+             mock.patch.object(tools, "is_owner_account", return_value=True), \
+             mock.patch.object(
+                 tools, "_launch_resolution",
+                 side_effect=lambda res: (launched.append(res), (True, f"Avviata: {res['label']}"))[1],
+             ):
+            for app_name in sensitive_aliases:
+                with self.subTest(app=app_name):
+                    # Senza conferma: non lancia.
+                    res = tools.open_app(app_name)
+                    self.assertFalse(res["ok"])
+                    self.assertEqual(res["error_kind"], "confirmation_required")
+                    # Via dispatch_tool con rifiuto: non lancia.
+                    prompts = []
+                    out = tools.dispatch_tool(
+                        "open_application", {"name": app_name},
+                        lambda lvl, msg: (prompts.append((lvl, msg)), False)[1],
+                    )
+                    self.assertIn("annullata", out.lower())
+                    self.assertTrue(prompts and prompts[0][0] == 2)
+                    self.assertEqual(launched, [])
+                    # Via dispatch_tool con conferma: lancia.
+                    out_ok = tools.dispatch_tool(
+                        "open_application", {"name": app_name},
+                        lambda _lvl, _msg: True,
+                    )
+                    self.assertIn("Avviata", out_ok)
+                    self.assertEqual(len(launched), 1)
+                    launched.clear()
+
+    def test_innocent_alias_and_lnk_pointing_to_sensitive_exe_require_confirmation(self):
+        fake_lnk_cmd = self._make_fake_lnk("Lavoro.lnk", r"C:\Windows\System32\cmd.exe")
+        fake_lnk_ps = self._make_fake_lnk("Note.lnk", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        fake_lnk_git = self._make_fake_lnk("Progetti.lnk", r"C:\Program Files\Git\git-bash.exe")
+        fake_lnk_wt = self._make_fake_lnk("Console.lnk", r"C:\Users\demo\AppData\Local\wt.exe")
+        fake_lnk_wsl = self._make_fake_lnk("Linux.lnk", r"C:\Windows\System32\wsl.exe")
+        fake_lnk_reg = self._make_fake_lnk("Strumento.lnk", r"C:\Windows\regedit.exe")
+        shortcuts = [
+            ("lavoro", "Lavoro", fake_lnk_cmd),
+            ("note", "Note", fake_lnk_ps),
+            ("progetti", "Progetti", fake_lnk_git),
+            ("console", "Console", fake_lnk_wt),
+            ("linux", "Linux", fake_lnk_wsl),
+            ("strumento", "Strumento", fake_lnk_reg),
+        ]
+        launched = []
+        with mock.patch.dict(config.APP_ALIASES, {"innocuo": "cmd.exe"}, clear=False), \
+             mock.patch.object(tools, "_start_menu_index", return_value=shortcuts), \
+             mock.patch.object(tools, "is_owner_account", return_value=True), \
+             mock.patch.object(
+                 tools, "_launch_resolution",
+                 side_effect=lambda res: (launched.append(res), (True, f"Avviata: {res['label']}"))[1],
+             ):
+            # Alias con nome innocuo che punta a cmd.exe.
+            res = tools.open_app("innocuo")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["error_kind"], "confirmation_required")
+            # Collegamenti .lnk con nome innocuo che puntano a shell/regedit.
+            for req in ("lavoro", "note", "progetti", "console", "linux", "strumento"):
+                with self.subTest(lnk=req):
+                    res = tools.open_app(req)
+                    self.assertFalse(res["ok"])
+                    self.assertEqual(res["error_kind"], "confirmation_required")
+            self.assertEqual(launched, [])
+
+    def test_normal_apps_still_launch_without_confirmation(self):
+        fake_lnk_ok = self._make_fake_lnk("Spotify.lnk", r"C:\Users\demo\AppData\Roaming\Spotify\Spotify.exe")
+        launched = []
+        with mock.patch.object(tools, "_start_menu_index", return_value=[("spotify", "Spotify", fake_lnk_ok)]), \
+             mock.patch.object(tools, "is_owner_account", return_value=True), \
+             mock.patch.object(
+                 tools, "_launch_resolution",
+                 side_effect=lambda res: (launched.append(res), (True, f"Avviata: {res['label']}"))[1],
+             ):
+            for name in ("calcolatrice", "blocco note", "esplora file", "spotify"):
+                with self.subTest(app=name):
+                    prompts = []
+                    out = tools.dispatch_tool(
+                        "open_application", {"name": name},
+                        lambda lvl, msg: (prompts.append((lvl, msg)), False)[1],
+                    )
+                    self.assertIn("Avviata", out)
+                    self.assertEqual(prompts, [])
+
+    def test_type_text_blocked_in_terminal_processes_even_with_innocent_title(self):
+        terminals = (
+            "cmd.exe",
+            "powershell.exe",
+            "pwsh.exe",
+            "WindowsTerminal.exe",
+            "wt.exe",
+            "bash.exe",
+            "git-bash.exe",
+            "mintty.exe",
+            "conhost.exe",
+            "wsl.exe",
+        )
+        for proc in terminals:
+            with self.subTest(proc=proc):
+                with mock.patch.object(
+                    tools, "active_window_info",
+                    return_value=(101, "Documento senza titolo - Blocco note", proc, 999),
+                ), mock.patch.object(tools, "is_owner_account", return_value=True), \
+                   mock.patch.object(tools, "_send_unicode_text") as send_mock:
+                    with self.assertRaises(tools.ToolError) as ctx:
+                        tools.type_text("echo test")
+                    self.assertEqual(ctx.exception.code, "PERMISSION_DENIED")
+                    send_mock.assert_not_called()
+
+                    result = tools.dispatch_tool_structured(
+                        "type_text", {"text": "echo test"}, lambda _lvl, _msg: True
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.error_code, "PERMISSION_DENIED")
+                    send_mock.assert_not_called()
+
+    def test_type_text_blocks_switch_to_terminal_or_pid_change_during_confirm(self):
+        # L'utente conferma mentre la finestra cambia da notepad.exe a cmd.exe.
+        seq_term = [
+            (10, "Note", "notepad.exe", 111),
+            (20, "Note", "cmd.exe", 222),
+        ]
+        with mock.patch.object(tools, "active_window_info", side_effect=seq_term), \
+             mock.patch.object(tools, "is_owner_account", return_value=True), \
+             mock.patch.object(tools, "_send_unicode_text") as send_mock:
+            result = tools.dispatch_tool_structured(
+                "type_text", {"text": "ciao"}, lambda _lvl, _msg: True
+            )
+            self.assertFalse(result.ok)
+            self.assertEqual(result.error_code, "PERMISSION_DENIED")
+            send_mock.assert_not_called()
+
+        # Stesso titolo ma HWND/PID diversi dopo conferma -> annullato.
+        seq_pid = [
+            (10, "Blocco note", "notepad.exe", 111),
+            (11, "Blocco note", "notepad.exe", 333),
+        ]
+        with mock.patch.object(tools, "active_window_info", side_effect=seq_pid), \
+             mock.patch.object(tools, "is_owner_account", return_value=True), \
+             mock.patch.object(tools, "_send_unicode_text") as send_mock:
+            out = tools.dispatch_tool("type_text", {"text": "ciao"}, lambda _lvl, _msg: True)
+            self.assertIn("annullata", out.lower())
+            send_mock.assert_not_called()
+
+        # Finestra normale stabile (notepad.exe) -> consentito dopo conferma.
+        with mock.patch.object(
+            tools, "active_window_info",
+            return_value=(10, "Blocco note", "notepad.exe", 111),
+        ), mock.patch.object(tools, "is_owner_account", return_value=True), \
+           mock.patch.object(tools, "_send_unicode_text") as send_mock:
+            out = tools.dispatch_tool("type_text", {"text": "ciao"}, lambda _lvl, _msg: True)
+            self.assertIn("inserito", out.lower())
+            send_mock.assert_called_once_with("ciao")
+
+
 if __name__ == "__main__":
     unittest.main()

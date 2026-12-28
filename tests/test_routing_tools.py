@@ -226,7 +226,6 @@ class TestOpenApp(unittest.TestCase):
             "blocco note": ("exe", "notepad.exe"),
             "gestione attivita": ("exe", "taskmgr.exe"),
             "impostazioni": ("uri", "ms-settings:"),
-            "prompt dei comandi": ("exe", "cmd.exe"),
         }
         for name, (kind, target) in cases.items():
             with self.subTest(name=name):
@@ -235,6 +234,14 @@ class TestOpenApp(unittest.TestCase):
                 self.assertEqual(result["app"], self.launched[-1]["label"])
                 self.assertEqual(self.launched[-1]["kind"], kind)
                 self.assertEqual(self.launched[-1]["target"], target)
+
+        # Le app sensibili (es. prompt dei comandi / cmd.exe) richiedono conferma.
+        blocked = tools.open_app("prompt dei comandi")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["error_kind"], "confirmation_required")
+        confirmed = tools.open_app("prompt dei comandi", confirmed=True)
+        self.assertTrue(confirmed["ok"], confirmed)
+        self.assertEqual(self.launched[-1]["target"], "cmd.exe")
 
     def test_normalization_accents_and_articles(self):
         for name in ("Gestione attività", "l'esplora file", "ESPLORA FILE",

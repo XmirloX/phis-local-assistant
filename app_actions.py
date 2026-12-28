@@ -286,14 +286,26 @@ def _open_uri(uri: str) -> None:
     os.startfile(uri)
 
 
+_CMD_META_RE = re.compile(r'[&|^%<>!"\r\n\x00]')
+
+
+def _validate_cmd_script_args(args: list[str]) -> None:
+    """Rifiuta caratteri interpretati da cmd.exe negli argomenti verso .cmd/.bat."""
+    for arg in args:
+        text = str(arg)
+        if _CMD_META_RE.search(text):
+            raise ValueError(
+                "Argomento non consentito per script .cmd/.bat: contiene caratteri speciali della shell."
+            )
+
+
 def _popen_cli(exe: str, args: list[str]) -> None:
-    """Lancia un eseguibile o script .cmd in modo sicuro (niente shell=True
-    con testo libero: list2cmdline quota gli argomenti)."""
-    if exe.lower().endswith((".cmd", ".bat")):
-        cmdline = subprocess.list2cmdline([exe, *args])
-        subprocess.Popen(cmdline, shell=True)
-    else:
-        subprocess.Popen([exe, *args], shell=False)
+    """Lancia un eseguibile o script .cmd/.bat senza shell=True e bloccando metacaratteri cmd."""
+    exe_str = str(exe)
+    safe_args = [str(a) for a in args]
+    if exe_str.lower().endswith((".cmd", ".bat")):
+        _validate_cmd_script_args(safe_args)
+    subprocess.Popen([exe_str, *safe_args], shell=False)
 
 
 def _wrap_open_app(app_key: str, action_id: str, app_label: str) -> dict[str, Any]:

@@ -433,6 +433,62 @@ ALLOWED_APPLICATIONS = {
     "registro di sistema": "regedit.exe",
 }
 ALLOWED_WEBSITES = {"google": "https://www.google.com"}
+
+# Applicazioni sensibili: richiedono sempre conferma (livello 2), anche se
+# aperte tramite alias, App Paths o collegamento .lnk.
+SENSITIVE_APP_EXES: frozenset[str] = frozenset({
+    "cmd.exe",
+    "wt.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "bash.exe",
+    "git-bash.exe",
+    "sh.exe",
+    "wsl.exe",
+    "regedit.exe",
+    "regedt32.exe",
+})
+
+SENSITIVE_APP_NAME_PATTERNS: tuple[str, ...] = (
+    r"\bcmd\b",
+    r"\bcommand prompt\b",
+    r"\bprompt dei comandi\b",
+    r"\bprompt\b",
+    r"\bwindows terminal\b",
+    r"\bterminale\b",
+    r"\bterminal\b",
+    r"\bpowershell\b",
+    r"\bpwsh\b",
+    r"\bgit bash\b",
+    r"\bgit-bash\b",
+    r"\bbash\b",
+    r"\bwsl\b",
+    r"\bregedit\b",
+    r"\bregedt32\b",
+    r"\bregistro di sistema\b",
+    r"\bregistry editor\b",
+)
+
+# Processi terminale/shell in cui type_text non deve mai scrivere.
+TERMINAL_PROCESS_NAMES: frozenset[str] = frozenset({
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "windowsterminal.exe",
+    "wt.exe",
+    "conhost.exe",
+    "bash.exe",
+    "git-bash.exe",
+    "mintty.exe",
+    "sh.exe",
+    "wsl.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "hyper.exe",
+    "tabby.exe",
+    "terminus.exe",
+})
 FOLLOWUP_SECONDS = int(USER_SETTINGS["followup_seconds"])
 MAX_TYPED_CHARS = 500
 

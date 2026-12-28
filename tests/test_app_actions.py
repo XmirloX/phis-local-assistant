@@ -297,6 +297,45 @@ class ExecuteTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("ZeroDivisionError", result["errore"])
 
+    def test_popen_cli_blocks_cmd_bat_injection_chars(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "pwned.txt"
+            script = Path(tmp) / "echo_arg.cmd"
+            script.write_text("@echo off\r\necho %1\r\n", encoding="utf-8")
+            payloads = (
+                f"safe & echo x > {marker}",
+                f"safe | echo x > {marker}",
+                f"safe ^& echo x > {marker}",
+                "%COMSPEC%",
+            )
+            for payload in payloads:
+                with self.subTest(payload=payload):
+                    with mock.patch.object(app_actions.subprocess, "Popen") as popen:
+                        with self.assertRaises(ValueError):
+                            app_actions._popen_cli(str(script), [payload])
+                        popen.assert_not_called()
+                    self.assertFalse(marker.exists())
+
+            # Argomento pulito: lanciato senza shell=True.
+            with mock.patch.object(app_actions.subprocess, "Popen") as popen:
+                app_actions._popen_cli(str(script), ["-n", "C:\\progetti\\demo"])
+                popen.assert_called_once()
+                self.assertFalse(popen.call_args.kwargs.get("shell", True))
+                self.assertIsInstance(popen.call_args.args[0], list)
+
+    def test_popen_cli_real_bat_does_not_create_marker(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "injected.txt"
+            script = Path(tmp) / "noop.bat"
+            script.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+            for payload in ("a&echo 1", "a|echo 1", "a^b", "%TEMP%"):
+                with self.subTest(payload=payload):
+                    with self.assertRaises(ValueError):
+                        app_actions._popen_cli(str(script), [payload])
+            self.assertFalse(marker.exists())
+
 
 class ConfigLoadTests(unittest.TestCase):
     def test_invalid_json_falls_back_with_warning(self):

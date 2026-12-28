@@ -1583,6 +1583,20 @@ def _answer(
             return direct_answer(str(result["message"]))
         candidates = result.get("candidates") or []
         error_kind = result.get("error_kind")
+        if error_kind == "confirmation_required":
+            label = str(result.get("app") or app_name)
+            preview = f"Aprire applicazione sensibile «{label}». Confermi?"
+            print(f"PHIS_STATUS:EXECUTING | Conferma apertura app sensibile «{label}».", flush=True)
+            if _request_confirmation(audio, 2, preview):
+                confirmed = tools.open_app(
+                    app_name,
+                    transcript=f"{command} [app sensibile confermata: {label}]",
+                    confirmed=True,
+                )
+                if confirmed["ok"]:
+                    return direct_answer(str(confirmed["message"]))
+                return direct_answer(str(confirmed.get("error") or "Non riesco ad aprire l'app."))
+            return direct_answer("Va bene, non apro nulla.")
         base_error = (f"Non trovo un'app chiamata «{app_name}»."
                       if error_kind in {"not_found", "ambiguous"}
                       else str(result.get("error") or "Non riesco ad aprire l'app."))

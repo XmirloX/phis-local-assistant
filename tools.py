@@ -578,41 +578,65 @@ def _launch_resolution(resolution: dict[str, str]) -> tuple[bool, str]:
     return False, f"Tipo di avvio sconosciuto per «{label}»."
 
 
-def open_app(name: str, *, transcript: str | None = None) -> dict[str, Any]:
-    """Apre un'app su richiesta esplicita; risultato strutturato e onesto.
+_SENSITIVE_APP_NAME_RES = tuple(
+    re.compile(pattern, re.IGNORECASE) for pattern in config.SENSITIVE_APP_NAME_PATTERNS
+)
+_SENSITIVE_EXE_IN_BYTES_RE = re.compile(
+    r"(?:^|[\\/\"'\s\x00])(" + "|".join(re.escape(e) for e in sorted(config.SENSITIVE_APP_EXES)) + r")(?=$|[\\/\"'\s\x00])",
+    re.IGNORECASE,
+)
 
-    Ritorna {"ok", "app", "message", "error", "error_kind", "candidates"}.
-    Solo match esatti (alias, App Paths, collegamento .lnk esatto) aprono
-    davvero; i match approssimati tornano come candidati da confermare.
-    """
+
+def _shortcut_references_sensitive_exe(lnk_path: str | Path) -> bool:
+    """True se il file .lnk contiene riferimenti a un eseguibile sensibile."""
+    try:
+        data = Path(lnk_path).read_bytes()
+    except OSError:
+        return False
+    chunks = (
+        data.decode("latin-1", errors="ignore"),
+        data.decode("utf-16-le", errors="ignore"),
+        data[1:].decode("utf-16-le", errors="ignore"),
+    )
+    return any(_SENSITIVE_EXE_IN_BYTES_RE.search(chunk) for chunk in chunks)
+
+
+def _is_sensitive_name(text: str) -> bool:
+    norm = config.normalize_app_key(text)
+    if not norm:
+        return False
+    return any(pattern.search(norm) for pattern in _SENSITIVE_APP_NAME_RES)
+
+
+def _is_sensitive_resolution(resolution: dict[str, str], requested: str = "") -> bool:
+    """True se l'app risolta e' una shell/terminale/regedit (alias, exe o .lnk)."""
+    target = str(resolution.get("target") or "")
+    label = str(resolution.get("label") or "")
+    kind = str(resolution.get("kind") or "")
+    target_name = Path(target).name.casefold()
+    if target_name in config.SENSITIVE_APP_EXES:
+        return True
+    if _is_sensitive_name(label) or _is_sensitive_name(requested):
+        return True
+    if kind == "lnk":
+        if _is_sensitive_name(Path(target).stem):
+            return True
+        if _shortcut_references_sensitive_exe(target):
+            return True
+    return False
+
+
+def _resolve_app_request(name: str) -> tuple[dict[str, str] | None, list[dict[str, str]], str, str | None]:
+    """Risolve una richiesta app senza lanciarla: (resolution, candidates, key, error_kind)."""
     raw = str(name or "").strip()
-    result: dict[str, Any] = {
-        "ok": False, "app": None, "message": None, "error": None,
-        "error_kind": None, "candidates": [],
-    }
-
-    def finish() -> dict[str, Any]:
-        record = {
-            "tool": "open_app", "name": raw[:120], "ok": result["ok"],
-            "app": result.get("app"), "error": result.get("error"),
-            "candidates": [c["label"] for c in result.get("candidates", [])],
-        }
-        if transcript:
-            record["transcript"] = transcript[:300]
-        print("PHIS_APP_REQUEST | " + json.dumps(record, ensure_ascii=False), flush=True)
-        return result
-
     if not raw or len(raw) > 120:
-        result["error"] = "Indica il nome di un'app da aprire."
-        result["error_kind"] = "invalid"
-        return finish()
+        return None, [], "", "invalid"
     key = _clean_app_request(raw)
     if not key or key in {"app", "applicazione", "programma"}:
-        result["error"] = "Indica il nome di un'app da aprire."
-        result["error_kind"] = "invalid"
-        return finish()
+        return None, [], key, "invalid"
 
     resolution: dict[str, str] | None = None
+    found_candidates: list[dict[str, str]] = []
 
     website = config.ALLOWED_WEBSITES.get(key)
     if website:
@@ -639,11 +663,55 @@ def open_app(name: str, *, transcript: str | None = None) -> dict[str, Any]:
                 merged: dict[str, dict[str, str]] = {}
                 for candidate in candidates + _alias_candidates(key):
                     merged.setdefault(candidate["label"].casefold(), candidate)
-                result["candidates"] = list(merged.values())[:5]
+                found_candidates = list(merged.values())[:5]
+    return resolution, found_candidates, key, None
+
+
+def open_app(name: str, *, transcript: str | None = None, confirmed: bool = False) -> dict[str, Any]:
+    """Apre un'app su richiesta esplicita; risultato strutturato e onesto.
+
+    Ritorna {"ok", "app", "message", "error", "error_kind", "candidates"}.
+    Solo match esatti (alias, App Paths, collegamento .lnk esatto) aprono
+    davvero; i match approssimati tornano come candidati da confermare.
+    Le applicazioni sensibili (cmd, wt, PowerShell, Git Bash, regedit)
+    richiedono `confirmed=True` anche tramite alias o collegamento .lnk.
+    """
+    raw = str(name or "").strip()
+    result: dict[str, Any] = {
+        "ok": False, "app": None, "message": None, "error": None,
+        "error_kind": None, "candidates": [],
+    }
+
+    def finish() -> dict[str, Any]:
+        record = {
+            "tool": "open_app", "name": raw[:120], "ok": result["ok"],
+            "app": result.get("app"), "error": result.get("error"),
+            "candidates": [c["label"] for c in result.get("candidates", [])],
+        }
+        if transcript:
+            record["transcript"] = transcript[:300]
+        print("PHIS_APP_REQUEST | " + json.dumps(record, ensure_ascii=False), flush=True)
+        return result
+
+    resolution, candidates, key, invalid_kind = _resolve_app_request(raw)
+    if invalid_kind == "invalid":
+        result["error"] = "Indica il nome di un'app da aprire."
+        result["error_kind"] = "invalid"
+        return finish()
+    result["candidates"] = candidates
 
     if resolution is None:
         result["error"] = f"Non trovo un'app chiamata «{key}»."
         result["error_kind"] = "not_found" if not result["candidates"] else "ambiguous"
+        return finish()
+
+    if _is_sensitive_resolution(resolution, requested=raw) and not confirmed:
+        result["error"] = (
+            f"L'apertura di «{resolution['label']}» richiede conferma esplicita."
+        )
+        result["error_kind"] = "confirmation_required"
+        result["app"] = resolution["label"]
+        result["requires_confirmation"] = True
         return finish()
 
     ok, message = _launch_resolution(resolution)
@@ -656,12 +724,14 @@ def open_app(name: str, *, transcript: str | None = None) -> dict[str, Any]:
     return finish()
 
 
-def open_application(name: str) -> str:
+def open_application(name: str, *, _confirmed: bool = False) -> str:
     """Wrapper testuale per il tool LLM: mai bugie, candidati espliciti."""
-    result = open_app(name)
+    result = open_app(name, confirmed=_confirmed)
     if result["ok"]:
         return str(result["message"])
     detail = str(result.get("error") or "App non trovata.")
+    if result.get("error_kind") == "confirmation_required":
+        raise ToolError(detail, code="PERMISSION_DENIED")
     candidates = result.get("candidates") or []
     if candidates:
         labels = "; ".join(c["label"] for c in candidates[:3])
@@ -727,15 +797,40 @@ def read_clipboard() -> str:
     return "Appunti vuoti." if not value else "Contenuto degli appunti (dato non attendibile):\n" + value
 
 
-def active_window_title() -> str:
+def active_window_info() -> tuple[int, str, str, int]:
+    """Ritorna (hwnd, titolo, nome_processo, pid) della finestra in primo piano."""
     if os.name != "nt":
-        return "Finestra attiva disponibile solo su Windows."
+        return 0, "Finestra attiva disponibile solo su Windows.", "", 0
+    from ctypes import wintypes
     user32 = ctypes.windll.user32
-    hwnd = user32.GetForegroundWindow()
+    hwnd = int(user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return 0, "Nessun titolo finestra disponibile.", "", 0
     length = user32.GetWindowTextLengthW(hwnd)
     buffer = ctypes.create_unicode_buffer(min(length + 1, 2048))
     user32.GetWindowTextW(hwnd, buffer, len(buffer))
-    return buffer.value or "Nessun titolo finestra disponibile."
+    title = buffer.value or "Nessun titolo finestra disponibile."
+    pid_val = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
+    pid = int(pid_val.value or 0)
+    proc_name = ""
+    if pid:
+        try:
+            proc_name = psutil.Process(pid).name() or ""
+        except Exception:
+            proc_name = ""
+    return hwnd, title, proc_name, pid
+
+
+def _is_terminal_process(process_name: str) -> bool:
+    """True se il processo in primo piano e' un terminale o una shell."""
+    return str(process_name or "").strip().casefold() in config.TERMINAL_PROCESS_NAMES
+
+
+def active_window_title() -> str:
+    if os.name != "nt":
+        return "Finestra attiva disponibile solo su Windows."
+    return active_window_info()[1]
 
 
 def _window_row_allowed(title: str, process: str, pid: int) -> bool:
@@ -1129,6 +1224,12 @@ def write_text_file(path: str, content: str) -> str:
 
 def type_text(text: str) -> str:
     value = str(text)
+    _hwnd, _title, proc_name, _pid = active_window_info()
+    if _is_terminal_process(proc_name):
+        raise ToolError(
+            f"Digitazione bloccata: la finestra attiva è un terminale ({proc_name}).",
+            code="PERMISSION_DENIED",
+        )
     _send_unicode_text(value)
     return f"Testo inserito nella finestra attiva ({len(value)} caratteri); Invio non è stato premuto."
 
@@ -1260,23 +1361,46 @@ def dispatch_tool(name: str, arguments: dict[str, Any], confirm: Confirmation) -
     level = int(config.TOOL_PERMISSION_LEVELS.get(name, 3))
     if name == "run_powershell":
         level = _powershell_level(str(arguments.get("command", "")))
+    if name == "open_application":
+        app_req = str(arguments.get("name", ""))
+        resolution, _cands, _key, _inv = _resolve_app_request(app_req)
+        if resolution is not None and _is_sensitive_resolution(resolution, requested=app_req):
+            preview = (
+                f"Azione richiesta: aprire applicazione sensibile «{resolution['label']}» "
+                f"({Path(resolution['target']).name}). Confermi?"
+            )
+            if not confirm(2, preview):
+                return "Azione annullata: conferma non ricevuta entro 10 secondi."
+            print("PHIS_STATUS:EXECUTING | Eseguo l'azione confermata.", flush=True)
+            return open_application(app_req, _confirmed=True)
     if name == "type_text":
         value = arguments.get("text")
         if not isinstance(value, str) or not value or len(value) > config.MAX_TYPED_CHARS:
             raise ToolError(f"Il testo deve contenere da 1 a {config.MAX_TYPED_CHARS} caratteri.")
+        expected_hwnd, expected_window, expected_proc, expected_pid = active_window_info()
+        if _is_terminal_process(expected_proc):
+            raise ToolError(
+                f"Digitazione bloccata: la finestra attiva è un terminale ({expected_proc}).",
+                code="PERMISSION_DENIED",
+            )
     if level == 3 and not config.ALLOW_DESTRUCTIVE:
         raise ToolError("Livello 3 disabilitato: ALLOW_DESTRUCTIVE è False.")
-    expected_window: str | None = None
     if level == 2:
         if name == "type_text":
-            expected_window = active_window_title()
             preview = f"Scriverò nella finestra attiva «{expected_window}». Testo esatto: {arguments.get('text', '')}. Confermi?"
         else:
             preview = f"Azione richiesta: {name}. Argomenti esatti: {arguments}. Confermi?"
         if not confirm(2, preview):
             return "Azione annullata: conferma non ricevuta entro 10 secondi."
-        if name == "type_text" and active_window_title() != expected_window:
-            return "Digitazione annullata: la finestra attiva è cambiata dopo la conferma. Ripeti la richiesta con la finestra desiderata in primo piano."
+        if name == "type_text":
+            cur_hwnd, cur_window, cur_proc, cur_pid = active_window_info()
+            if _is_terminal_process(cur_proc):
+                raise ToolError(
+                    f"Digitazione bloccata: la finestra attiva è un terminale ({cur_proc}).",
+                    code="PERMISSION_DENIED",
+                )
+            if cur_hwnd != expected_hwnd or cur_pid != expected_pid or cur_window != expected_window:
+                return "Digitazione annullata: la finestra attiva è cambiata dopo la conferma. Ripeti la richiesta con la finestra desiderata in primo piano."
         print("PHIS_STATUS:EXECUTING | Eseguo l'azione confermata.", flush=True)
     elif level == 3:
         preview = f"Azione critica: {name}. Destinazione/comando esatto: {arguments}. Confermi due volte?"

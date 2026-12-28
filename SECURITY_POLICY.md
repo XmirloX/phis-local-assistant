@@ -70,29 +70,31 @@ Il budget è una stima, non una garanzia del driver: WDDM, display, altri proces
 - Sono bloccati anche in lettura, elenco e ricerca (con confronto case-insensitive, normalizzazione ADS/punti finali e controllo sia del percorso lessicale sia risolto per bloccare `..` e symlink): `.git/` ovunque, `data/` e `logs/` dentro `ROOT`, `.env*`, file di chiavi e credenziali (`*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.secret`, `*.kdbx`, `secrets.json`, `tokens.json`, `credentials.json`, `credentials.*.json`, `id_rsa*`, `id_ed25519*`).
 - `run_powershell` accetta **solo** la whitelist di sola lettura (`_READ_ONLY_PS`); alias (`del`, `rm`, `sc`, ecc.), cmdlet non in whitelist, parametri pericolosi (`-OutFile`, `-OutputPath`, `-Destination`, `-Credential`, `-Path`, `-LiteralPath`, `-FilePath`, `-Export`, `-InputObject`, `-ScriptBlock`, `-ArgumentList`), `..` e argomenti verso percorsi bloccati vengono rifiutati con `PERMISSION_DENIED`.
 
+## Problemi risolti
+
+- **`app_actions._popen_cli` (iniezione `.cmd`/`.bat`)**: rimosso `shell=True`; per script `.cmd`/`.bat` gli argomenti con `&`, `|`, `^`, `%`, `<`, `>`, `!`, `"`, `\r`, `\n` o `\x00` vengono rifiutati con `ValueError` prima del lancio.
+- **`open_application` su terminali/shell/`regedit`**: `cmd.exe`, `wt.exe`/`windowsterminal.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, `git-bash.exe`, `sh.exe`, `wsl.exe`, `regedit.exe`/`regedt32.exe` richiedono sempre conferma esplicita (livello 2), anche se aperti tramite alias con nome innocuo o collegamento `.lnk` (ispezionato anche nei byte ASCII/UTF-16LE). Le altre app continuano ad aprirsi normalmente a livello 1.
+- **`type_text` su finestre terminale esterne**: il controllo verifica il nome del processo (oltre a `HWND`, `PID` e titolo finestra) sia prima sia dopo la conferma, bloccando la digitazione in terminali e shell noti (`TERMINAL_PROCESS_NAMES`).
+
 ## Problemi aperti (bypass noti in altri tool)
 
-I seguenti possibili bypass sono stati individuati durante l'audit e restano aperti (non ancora corretti):
+I seguenti problemi restano aperti (non ancora corretti):
 
-1. **`app_actions.py` — `_resolve_vscode_target` (`L572-L607`), `_popen_cli` (`L289-L296`), `execute` (`L730-L743`), `_act_teams_meeting` (`L691-L701`):**
+1. **Percorsi in VS Code (`app_actions.py` — `_resolve_vscode_target`, `execute`, `_act_teams_meeting`):**
    - `vscode_projects` configurati ed esistenza diretta di qualsiasi path (`Path(target).expanduser().exists()`) bypassano `ALLOWED_READ_ROOTS`, `READ_ONLY_ROOTS` e i percorsi bloccati: è possibile aprire `.git/`, `data/`, `logs/`, `.env` o file esterni in VS Code come azione di livello 1 (senza conferma).
    - `direct = root / target` non controlla i percorsi bloccati né `..`.
    - `os.walk` salta `.git`, `.venv`, `.runtime` e `models`, ma **non** `data` né `logs`.
-   - `_popen_cli()` usa `subprocess.Popen(cmdline, shell=True)` per script `.cmd`/`.bat` (es. `code.cmd`): `list2cmdline` non fa escaping dei metacaratteri `cmd.exe` (`&`, `|`, `^`, `%VAR%`).
    - `app_actions.execute()` non richiama `tools.is_owner_account()` (il controllo avviene solo all'avvio di `main.py`), e tutte le 20 azioni in `_ACTIONS` sono di livello 1.
    - `_act_teams_meeting` passa `url` direttamente a `os.startfile(url)` senza validare lo schema se chiamata via `execute()` (da `match_intent` è invece filtrata da `_TEAMS_URL_RE`).
 
-2. **`open_application` (`tools.py:495-570`, `config.py:193`, `391-401`):**
-   - Apre shell e strumenti di sistema a livello 1 (senza conferma) tramite `ALLOWED_APPLICATIONS` e alias: `cmd.exe`, `wt.exe`, `regedit.exe`, `explorer.exe`.
-   - Cerca qualsiasi `.lnk` esatto nel menu Start (utente e sistema), potendo avviare `PowerShell`, `VS Code`, `Git Bash`, ecc.
-   - Gli alias in `app_aliases.json` accettano URI `file:` passati a `os.startfile()` senza controllo sui percorsi bloccati.
+2. **`type_text` nel terminale integrato di VS Code:**
+   - Il blocco per processo non distingue il terminale integrato dall'editor (`Code.exe`), quindi con conferma di livello 2 `type_text` può scrivere nel terminale integrato di VS Code.
 
-3. **`type_text` (`tools.py:588-631`, `1034-1037`, `1145-1153`):**
-   - Se l'utente conferma (livello 2) mentre una finestra di terminale o editor è attiva, può digitare comandi arbitrari aggirando indirettamente `READ_ONLY_ROOTS`, percorsi bloccati e whitelist di `run_powershell`.
-   - Il controllo anti-cambio finestra confronta solo il titolo (`active_window_title()`), non `HWND`/`PID` né cambi durante `SendInput`.
+3. **`open_url` senza conferma (`tools.py:993-1021`):**
+   - Accetta qualunque URL `http://`, `https://` o `www.` a livello 1 (senza conferma né allowlist di domini): possibile navigazione verso endpoint locali (`http://localhost:...`) o esfiltrazione dati via query string. Non accetta però `file://` (convertito in ricerca web).
 
-4. **`open_url` (`tools.py:993-1021`):**
-   - Accetta qualunque URL `http://`, `https://` o `www.` a livello 1 (senza allowlist di domini): possibile navigazione verso endpoint locali (`http://localhost:...`) o esfiltrazione dati via query string. Non accetta però `file://` (convertito in ricerca web).
+4. **Alias `file:` in `open_application` (`config.py:193`, `tools.py:297`):**
+   - Gli alias manuali in `app_aliases.json` accettano URI `file:` passati a `os.startfile()` senza controllo sui percorsi bloccati.
 
 ## Rimozione
 
