@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import os
 import re
+import tempfile
+import threading
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -150,15 +154,64 @@ def _load_user_settings() -> dict[str, object]:
 
 USER_SETTINGS = _load_user_settings()
 
+_SETTINGS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _settings_write_lock():
+    """Serialize read/merge/replace across Phis processes on Windows."""
+    with _SETTINGS_LOCK:
+        if os.name != "nt":
+            yield
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+        kernel.CreateMutexW.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        identity = os.path.normcase(str(SETTINGS_PATH.resolve()))
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        handle = kernel.CreateMutexW(None, False, "Local\\PhisSettings_" + digest)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        acquired = False
+        try:
+            acquired = kernel.WaitForSingleObject(handle, 5000) in (0, 0x80)
+            if not acquired:
+                raise TimeoutError("Attesa salvataggio impostazioni scaduta.")
+            yield
+        finally:
+            if acquired:
+                kernel.ReleaseMutex(handle)
+            kernel.CloseHandle(handle)
+
 
 def save_user_settings(updates: dict[str, object]) -> dict[str, object]:
     """Validate and save launcher preferences beside the project, then return them."""
     global USER_SETTINGS
-    USER_SETTINGS = _validated_settings({**USER_SETTINGS, **updates})
-    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    temporary = SETTINGS_PATH.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(USER_SETTINGS, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(SETTINGS_PATH)
+    with _settings_write_lock():
+        settings = _validated_settings({**_load_user_settings(), **updates})
+        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=SETTINGS_PATH.parent,
+                                         prefix="settings-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                json.dump(settings, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+            except BaseException:
+                handle.close()
+                temporary.unlink(missing_ok=True)
+                raise
+        try:
+            temporary.replace(SETTINGS_PATH)
+        finally:
+            temporary.unlink(missing_ok=True)
+        USER_SETTINGS = settings
     return dict(USER_SETTINGS)
 
 
