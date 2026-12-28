@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from pathlib import Path
 from typing import Any
@@ -48,9 +49,20 @@ def phase_values(records: list[dict[str, Any]], key: str) -> list[float]:
     values = []
     for record in records:
         value = record.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
             values.append(float(value))
     return values
+
+
+def percentile(values: list[float], p: float) -> float:
+    """Linear interpolation between sorted observations (inclusive endpoints)."""
+    if not values or not 0 <= p <= 100:
+        raise ValueError("Servono valori e un percentile tra 0 e 100.")
+    ordered = sorted(values)
+    index = (len(ordered) - 1) * p / 100
+    lower = math.floor(index)
+    upper = math.ceil(index)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower)
 
 
 def grouped_event_metrics(path: Path) -> dict[tuple[str, str, bool], list[dict[str, Any]]]:
@@ -91,7 +103,8 @@ def main() -> int:
                         "llm_total_s", "first_audio_s", "turn_s"):
                 values = phase_values(records, key)
                 if values:
-                    print(f"  {key}: mediana {statistics.median(values):.3f}s, peggiore {max(values):.3f}s")
+                    print(f"  {key}: mediana {statistics.median(values):.3f}s, "
+                          f"P95 {percentile(values, 95):.3f}s, peggiore {max(values):.3f}s")
         return 0
     if args.logfile.is_dir():
         paths = sorted(args.logfile.glob("phis*.log"))
@@ -109,13 +122,14 @@ def main() -> int:
 
     print(f"Turni analizzati: {len(records)} (turni annullati esclusi)")
     print(f"Log analizzati: {len(paths)} file in {args.logfile.resolve() if args.logfile.is_dir() else args.logfile.resolve()}")
-    print(f"{'Fase':52} {'N':>5} {'Mediana':>12} {'Peggiore':>12}")
-    print("-" * 84)
+    print(f"{'Fase':52} {'N':>5} {'Mediana':>12} {'P95':>12} {'Peggiore':>12}")
+    print("-" * 97)
     for key, label in PHASES:
         values = phase_values(records, key)
         if not values:
             continue
-        print(f"{label:52} {len(values):5d} {statistics.median(values):11.3f}s {max(values):11.3f}s")
+        print(f"{label:52} {len(values):5d} {statistics.median(values):11.3f}s "
+              f"{percentile(values, 95):11.3f}s {max(values):11.3f}s")
     if malformed:
         print(f"Righe metrica non leggibili: {malformed}")
     return 0

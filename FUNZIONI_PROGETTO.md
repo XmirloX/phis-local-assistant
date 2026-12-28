@@ -12,6 +12,7 @@ Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le 
 - `screen_context._ocr_image` passa il PNG in memoria a `screen_ocr.ps1` tramite stdin. Il ripristino degli appunti verifica che il testo non sia cambiato.
 - `main._budget_history` stima il budget del contesto e rimuove turni interi quando necessario. La stima non sostituisce il tokenizer del modello.
 - `analyze_metrics.grouped_event_metrics` raggruppa tempi per ingresso, percorso e uso dello schermo senza stampare il testo delle richieste.
+- `analyze_metrics.percentile` calcola il percentile interpolato. Il report mostra mediana, P95 e massimo per fase.
 
 ## Flusso principale
 

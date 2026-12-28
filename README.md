@@ -7,6 +7,8 @@ tuning è in `STATO.md`, nella sezione «Obiettivi attuali e piano proposto».
 Le attività pianificate sono indicate in `STATO.md`. La prima modifica alla
 cattura vocale usa una soglia di mantenimento VAD e conserva una breve coda
 per Whisper. Il beneficio sul microfono reale deve ancora essere misurato.
+Per riepilogare i tempi registrati esegui `.\\.venv\\Scripts\\python.exe analyze_metrics.py`.
+Il report include mediana, P95 e massimo.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 
