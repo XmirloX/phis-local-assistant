@@ -64,6 +64,36 @@ Whisper, VAD e Piper usano CPU. Il runtime CUDA locale per Whisper è disattivat
 
 Il budget è una stima, non una garanzia del driver: WDDM, display, altri processi, versione di Ollama e buffer del modello cambiano l'uso effettivo. Il guard controlla la memoria prima della richiesta, ma non può impedire che un altro processo la occupi subito dopo il controllo. Per una verifica reale occorre osservare `nvidia-smi` mentre Ollama carica il modello. Se il margine non basta, ridurre il contesto in `config.py` e rigenerare il modello, oppure usare l'opzione di fallback più leggera.
 
+## Protezioni percorsi e PowerShell (tool LLM)
+
+- L'intera cartella del progetto (`ROOT` in `READ_ONLY_ROOTS`) è in sola lettura per i tool dell'LLM (`write_text_file`, `replace_in_file`, `delete_path`), anche se contenuta dentro `Documents`. I moduli interni (`memory_store.py`, `tuning.py`, `config.save_user_settings`) non passano dai tool LLM e continuano a scrivere normalmente i propri file.
+- Sono bloccati anche in lettura, elenco e ricerca (con confronto case-insensitive, normalizzazione ADS/punti finali e controllo sia del percorso lessicale sia risolto per bloccare `..` e symlink): `.git/` ovunque, `data/` e `logs/` dentro `ROOT`, `.env*`, file di chiavi e credenziali (`*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.secret`, `*.kdbx`, `secrets.json`, `tokens.json`, `credentials.json`, `credentials.*.json`, `id_rsa*`, `id_ed25519*`).
+- `run_powershell` accetta **solo** la whitelist di sola lettura (`_READ_ONLY_PS`); alias (`del`, `rm`, `sc`, ecc.), cmdlet non in whitelist, parametri pericolosi (`-OutFile`, `-OutputPath`, `-Destination`, `-Credential`, `-Path`, `-LiteralPath`, `-FilePath`, `-Export`, `-InputObject`, `-ScriptBlock`, `-ArgumentList`), `..` e argomenti verso percorsi bloccati vengono rifiutati con `PERMISSION_DENIED`.
+
+## Problemi aperti (bypass noti in altri tool)
+
+I seguenti possibili bypass sono stati individuati durante l'audit e restano aperti (non ancora corretti):
+
+1. **`app_actions.py` — `_resolve_vscode_target` (`L572-L607`), `_popen_cli` (`L289-L296`), `execute` (`L730-L743`), `_act_teams_meeting` (`L691-L701`):**
+   - `vscode_projects` configurati ed esistenza diretta di qualsiasi path (`Path(target).expanduser().exists()`) bypassano `ALLOWED_READ_ROOTS`, `READ_ONLY_ROOTS` e i percorsi bloccati: è possibile aprire `.git/`, `data/`, `logs/`, `.env` o file esterni in VS Code come azione di livello 1 (senza conferma).
+   - `direct = root / target` non controlla i percorsi bloccati né `..`.
+   - `os.walk` salta `.git`, `.venv`, `.runtime` e `models`, ma **non** `data` né `logs`.
+   - `_popen_cli()` usa `subprocess.Popen(cmdline, shell=True)` per script `.cmd`/`.bat` (es. `code.cmd`): `list2cmdline` non fa escaping dei metacaratteri `cmd.exe` (`&`, `|`, `^`, `%VAR%`).
+   - `app_actions.execute()` non richiama `tools.is_owner_account()` (il controllo avviene solo all'avvio di `main.py`), e tutte le 20 azioni in `_ACTIONS` sono di livello 1.
+   - `_act_teams_meeting` passa `url` direttamente a `os.startfile(url)` senza validare lo schema se chiamata via `execute()` (da `match_intent` è invece filtrata da `_TEAMS_URL_RE`).
+
+2. **`open_application` (`tools.py:495-570`, `config.py:193`, `391-401`):**
+   - Apre shell e strumenti di sistema a livello 1 (senza conferma) tramite `ALLOWED_APPLICATIONS` e alias: `cmd.exe`, `wt.exe`, `regedit.exe`, `explorer.exe`.
+   - Cerca qualsiasi `.lnk` esatto nel menu Start (utente e sistema), potendo avviare `PowerShell`, `VS Code`, `Git Bash`, ecc.
+   - Gli alias in `app_aliases.json` accettano URI `file:` passati a `os.startfile()` senza controllo sui percorsi bloccati.
+
+3. **`type_text` (`tools.py:588-631`, `1034-1037`, `1145-1153`):**
+   - Se l'utente conferma (livello 2) mentre una finestra di terminale o editor è attiva, può digitare comandi arbitrari aggirando indirettamente `READ_ONLY_ROOTS`, percorsi bloccati e whitelist di `run_powershell`.
+   - Il controllo anti-cambio finestra confronta solo il titolo (`active_window_title()`), non `HWND`/`PID` né cambi durante `SendInput`.
+
+4. **`open_url` (`tools.py:993-1021`):**
+   - Accetta qualunque URL `http://`, `https://` o `www.` a livello 1 (senza allowlist di domini): possibile navigazione verso endpoint locali (`http://localhost:...`) o esfiltrazione dati via query string. Non accetta però `file://` (convertito in ricerca web).
+
 ## Rimozione
 
 Eseguire `uninstall.ps1` rimuove i tag Ollama e il collegamento Desktop creati da Phis. Poi eliminare la cartella `phis-local`; venv, modelli audio, cache, log e marker si trovano lì. Se il modello base Ollama era già installato prima del setup, il setup non lo rimuove e non è di Phis. Ollama stesso resta installato perché era un prerequisito.

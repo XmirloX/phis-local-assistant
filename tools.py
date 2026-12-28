@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import ctypes
 import difflib
+import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -36,7 +38,7 @@ TOOL_SCHEMAS = [
     {"type": "function", "function": {"name": "write_text_file", "description": "Crea o sostituisce un file di testo consentito; richiede conferma vocale.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
     {"type": "function", "function": {"name": "type_text", "description": "Scrive testo nella finestra attiva senza premere Invio; richiede conferma vocale con anteprima esatta. NON usarlo per saluti, comandi generici o parole singole come 'dimmi': solo per digitare un testo specifico richiesto dall'utente.", "parameters": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 500}}, "required": ["text"]}}},
     {"type": "function", "function": {"name": "terminate_process", "description": "Termina un processo identificato da PID; richiede conferma vocale.", "parameters": {"type": "object", "properties": {"pid": {"type": "integer"}}, "required": ["pid"]}}},
-    {"type": "function", "function": {"name": "run_powershell", "description": "Esegue una singola istruzione PowerShell locale. Comandi non in whitelist richiedono conferma vocale; azioni critiche richiedono doppia conferma e ALLOW_DESTRUCTIVE.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}},
+    {"type": "function", "function": {"name": "run_powershell", "description": "Esegue una singola istruzione PowerShell nella sola whitelist di lettura. Tutto il resto (inclusi alias e percorsi bloccati) viene rifiutato.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}},
     {"type": "function", "function": {"name": "delete_path", "description": "Elimina un percorso; disabilitato per default e soggetto a doppia conferma esplicita.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "lock_computer", "description": "Blocca la sessione Windows corrente; lo sblocco richiede l'accesso Windows.", "parameters": {"type": "object", "properties": {}, "required": []}}},
 ]
@@ -165,6 +167,9 @@ _CRITICAL_PS = re.compile(
     r")"
 )
 _FORBIDDEN_PS_SYNTAX = re.compile(r"[;|&`$<>\n\r{}()]|\b(?:Invoke-Expression|IEX|EncodedCommand|FromBase64String)\b", re.I)
+_FORBIDDEN_PS_PARAMS = re.compile(
+    r"(?i)(?:^|\s)-(?:OutFile|OutputPath|Destination|Credential|Path|LiteralPath|FilePath|Export|InputObject|ScriptBlock|ArgumentList)\b"
+)
 
 
 class ToolError(RuntimeError):
@@ -206,16 +211,97 @@ class ToolResult:
         return text
 
 
-def _within_roots(path: str | Path, roots: tuple[Path, ...]) -> Path:
-    candidate = Path(path).expanduser().resolve(strict=False)
+def _normalize_segment(segment: str) -> str:
+    """Normalizza un segmento di percorso per confronti case-insensitive sicuri su Windows."""
+    value = str(segment or "").strip()
+    if not value:
+        return ""
+    # Unita' disco Windows (es. "C:\") non vanno tagliate su ":".
+    if re.match(r"^[A-Za-z]:[\\/]?$", value):
+        return value.casefold()
+    # Rimuove eventuali NTFS alternate data stream (es. ".env::$DATA").
+    if ":" in value:
+        value = value.split(":", 1)[0]
+    # Su Windows punti e spazi finali vengono ignorati dal filesystem.
+    value = value.rstrip(". ")
+    return value.casefold()
+
+
+def _is_relative_to_ci(candidate: Path, root: Path) -> bool:
+    """True se candidate e' uguale a root o contenuto in root (case-insensitive)."""
+    cand_parts = tuple(_normalize_segment(p) for p in candidate.parts if p)
+    root_parts = tuple(_normalize_segment(p) for p in root.parts if p)
+    return len(cand_parts) >= len(root_parts) and cand_parts[:len(root_parts)] == root_parts
+
+
+def _is_blocked_name(name: str) -> bool:
+    norm = _normalize_segment(name)
+    if not norm:
+        return False
+    if norm in config.BLOCKED_DIR_NAMES:
+        return True
+    return any(fnmatch.fnmatchcase(norm, pattern.casefold()) for pattern in config.BLOCKED_FILE_PATTERNS)
+
+
+def _is_blocked_single_path(candidate: Path) -> bool:
+    """True se il singolo percorso (gia' normalizzato) tocca una cartella o file bloccati."""
+    for part in candidate.parts:
+        if _is_blocked_name(part):
+            return True
+    project_root = config.ROOT.expanduser().resolve(strict=False)
+    if _is_relative_to_ci(candidate, project_root):
+        rel_parts = candidate.parts[len(project_root.parts):]
+        if rel_parts and _normalize_segment(rel_parts[0]) in config.BLOCKED_PROJECT_DIR_NAMES:
+            return True
+    return False
+
+
+def _lexical_abs_path(path: str | Path) -> Path:
+    """Percorso assoluto con risoluzione di '.'/'..' senza seguire i symlink."""
+    return Path(os.path.abspath(str(Path(path).expanduser())))
+
+
+def _is_blocked_path(path: str | Path) -> bool:
+    """Controlla sia il percorso lessicale sia quello risolto (anti-symlink/..)."""
+    lexical = _lexical_abs_path(path)
+    resolved = Path(path).expanduser().resolve(strict=False)
+    return _is_blocked_single_path(lexical) or _is_blocked_single_path(resolved)
+
+
+def _is_read_only_path(path: str | Path) -> bool:
+    """True se il percorso (lessicale o risolto) ricade in una radice di sola lettura."""
+    lexical = _lexical_abs_path(path)
+    resolved = Path(path).expanduser().resolve(strict=False)
+    for ro_root in config.READ_ONLY_ROOTS:
+        ro_resolved = ro_root.expanduser().resolve(strict=False)
+        ro_lexical = _lexical_abs_path(ro_root)
+        if (_is_relative_to_ci(resolved, ro_resolved)
+                or _is_relative_to_ci(lexical, ro_lexical)
+                or _is_relative_to_ci(resolved, ro_lexical)
+                or _is_relative_to_ci(lexical, ro_resolved)):
+            return True
+    return False
+
+
+def _within_roots(path: str | Path, roots: tuple[Path, ...], *, write: bool = False) -> Path:
+    raw = str(path or "").strip()
+    if not raw:
+        raise ToolError("Percorso non valido o vuoto.")
+    expanded = Path(raw).expanduser()
+    candidate = expanded.resolve(strict=False)
+    in_allowed = False
     for root in roots:
         root_path = root.expanduser().resolve(strict=False)
-        try:
-            candidate.relative_to(root_path)
-            return candidate
-        except ValueError:
-            continue
-    raise ToolError("Percorso fuori dalle cartelle consentite.")
+        if _is_relative_to_ci(candidate, root_path):
+            in_allowed = True
+            break
+    if not in_allowed:
+        raise ToolError("Percorso fuori dalle cartelle consentite.")
+    if _is_blocked_path(raw) or _is_blocked_single_path(candidate):
+        raise ToolError("Percorso bloccato dalle regole di sicurezza.", code="PERMISSION_DENIED")
+    if write and (_is_read_only_path(raw) or _is_read_only_path(candidate)):
+        raise ToolError("Scrittura non consentita: la cartella del progetto è in sola lettura.", code="PERMISSION_DENIED")
+    return candidate
 
 
 def is_owner_account() -> bool:
@@ -846,14 +932,22 @@ def search_local_files(query: str) -> str:
     if not query or len(query) > 160:
         raise ToolError("La ricerca deve contenere da 1 a 160 caratteri.")
     results: list[str] = []
+    skip_always = {".venv", "node_modules", "__pycache__", "models", ".cache"} | set(config.BLOCKED_DIR_NAMES)
     for root in config.ALLOWED_READ_ROOTS:
         if not root.exists():
             continue
         for current, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in {".git", ".venv", "node_modules", "__pycache__", "models", ".cache"}]
+            current_path = Path(current)
+            dirs[:] = [
+                d for d in dirs
+                if _normalize_segment(d) not in skip_always
+                and not _is_blocked_path(current_path / d)
+            ]
             for name in files:
+                if _is_blocked_path(current_path / name):
+                    continue
                 if query in name.lower():
-                    results.append(str(Path(current, name)))
+                    results.append(str(current_path / name))
                     if len(results) >= 20:
                         break
             if len(results) >= 20:
@@ -911,6 +1005,8 @@ def list_dir(path: str = ".") -> str:
         raise ToolError("Il percorso non è una cartella.")
     entries: list[str] = []
     for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold())):
+        if _is_blocked_path(child):
+            continue
         try:
             if child.is_dir():
                 entries.append(f"DIR  {child.name}/")
@@ -951,7 +1047,7 @@ def read_file_range(path: str, offset: int = 0, max_lines: int = 200) -> str:
 
 
 def replace_in_file(path: str, old_text: str, new_text: str) -> str:
-    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS)
+    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS, write=True)
     if not target.is_file():
         raise ToolError("Il percorso non è un file esistente.")
     size = target.stat().st_size
@@ -1022,7 +1118,7 @@ def open_url(target: str, engine: str = "auto") -> str:
 
 
 def write_text_file(path: str, content: str) -> str:
-    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS)
+    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS, write=True)
     content = str(content)
     if len(content.encode("utf-8")) > config.MAX_FILE_BYTES:
         raise ToolError(f"Contenuto oltre il limite di {config.MAX_FILE_BYTES} byte.")
@@ -1051,30 +1147,60 @@ def terminate_process(pid: int) -> str:
         raise ToolError(f"Impossibile terminare PID {pid}: {exc}") from exc
 
 
+def _check_ps_arguments(command: str) -> None:
+    """Rifiuta argomenti PowerShell che tentano di riferirsi a percorsi bloccati o traversal '..'."""
+    try:
+        tokens = shlex.split(command, posix=False)
+    except ValueError as exc:
+        raise ToolError(f"Argomenti PowerShell non validi: {exc}") from exc
+    for raw_token in tokens[1:]:
+        token = raw_token.strip().strip("\"'")
+        if not token or token.startswith("-"):
+            continue
+        # Controlla segmenti separati da / o \ per traversal '..' e nomi bloccati.
+        parts = [p for p in re.split(r"[\\/]+", token) if p]
+        for part in parts:
+            if part == "..":
+                raise ToolError("Argomento PowerShell bloccato: percorso relativo '..' non consentito.", code="PERMISSION_DENIED")
+            if _is_blocked_name(part):
+                raise ToolError("Argomento PowerShell bloccato: riferimento a file o cartella protetti.", code="PERMISSION_DENIED")
+        # Se il token nomina una cartella protetta del progetto (relativa a ROOT o assoluta).
+        if parts and _normalize_segment(parts[0]) in config.BLOCKED_PROJECT_DIR_NAMES:
+            raise ToolError("Argomento PowerShell bloccato: cartella di progetto protetta.", code="PERMISSION_DENIED")
+        # Controlla risoluzione completa (inclusi eventuali symlink e percorsi assoluti).
+        if any(sep in token for sep in ("\\", "/", ":")) or "." in token:
+            if _is_blocked_path(token):
+                raise ToolError("Argomento PowerShell bloccato: percorso protetto.", code="PERMISSION_DENIED")
+            candidate = config.ROOT / token
+            if not Path(token).is_absolute() and _is_blocked_path(candidate):
+                raise ToolError("Argomento PowerShell bloccato: percorso protetto.", code="PERMISSION_DENIED")
+
+
 def _powershell_level(command: str) -> int:
     if len(command) > config.MAX_POWERSHELL_CHARS or not command.strip():
         raise ToolError(f"Comando non valido o oltre {config.MAX_POWERSHELL_CHARS} caratteri.")
     if _FORBIDDEN_PS_SYNTAX.search(command):
-        raise ToolError("Sono rifiutati script multi-comando, operatori, espansioni e invocazioni dinamiche.")
+        raise ToolError("Sono rifiutati script multi-comando, operatori, espansioni e invocazioni dinamiche.", code="PERMISSION_DENIED")
     match = re.match(r"^\s*([A-Za-z]+-[A-Za-z][\w-]*)\b", command)
     if not match:
-        raise ToolError("È consentita una singola istruzione PowerShell con nome cmdlet esplicito.")
+        raise ToolError("Comando PowerShell non consentito: è permessa solo la whitelist di sola lettura (niente alias).", code="PERMISSION_DENIED")
     cmdlet = match.group(1)
     if cmdlet.lower() == "start-process":
-        raise ToolError("Start-Process è bloccato; per aprire un'app usa open_application.")
-    if _CRITICAL_PS.search(command):
-        return 3
-    if cmdlet.casefold() in _READ_ONLY_PS_CF and not re.search(r"(?i)\b(?:-OutFile|-OutputPath|-Destination|-Credential)\b", command):
-        return 1
-    return 2
+        raise ToolError("Start-Process è bloccato; per aprire un'app usa open_application.", code="PERMISSION_DENIED")
+    if cmdlet.casefold() not in _READ_ONLY_PS_CF:
+        raise ToolError(f"Comando PowerShell non consentito: «{cmdlet}» non è nella whitelist di sola lettura.", code="PERMISSION_DENIED")
+    if _FORBIDDEN_PS_PARAMS.search(command):
+        raise ToolError("Parametro PowerShell non consentito nella whitelist di sola lettura.", code="PERMISSION_DENIED")
+    _check_ps_arguments(command)
+    return 1
 
 
 def run_powershell(command: str) -> str:
     if os.name != "nt":
         raise ToolError("PowerShell è disponibile solo su Windows.")
     level = _powershell_level(command)
-    if level == 3 and not config.ALLOW_DESTRUCTIVE:
-        raise ToolError("Azione critica bloccata: ALLOW_DESTRUCTIVE è False.")
+    if level != 1:
+        raise ToolError("Comando PowerShell non consentito: solo lettura.")
     result = subprocess.run(
         ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
         capture_output=True, text=True, timeout=15, check=False,
@@ -1085,7 +1211,7 @@ def run_powershell(command: str) -> str:
 
 
 def delete_path(path: str) -> str:
-    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS)
+    target = _within_roots(path, config.ALLOWED_WRITE_ROOTS, write=True)
     protected_roots = {root.expanduser().resolve(strict=False) for root in config.ALLOWED_WRITE_ROOTS}
     if target in protected_roots:
         raise ToolError("Non è consentito eliminare una radice protetta.")

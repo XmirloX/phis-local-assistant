@@ -376,7 +376,7 @@ TOOL_PERMISSION_LEVELS = {
     "read_file_range": 1,
     "type_text": 2,
     "terminate_process": 2,
-    "run_powershell": 2,  # read-only whitelist is Level 1; critical patterns become Level 3
+    "run_powershell": 1,  # sola whitelist di lettura; tutto il resto viene rifiutato
     "delete_path": 3,
     "lock_computer": 1,
 }
@@ -388,6 +388,39 @@ _onedrive = Path(os.environ["OneDrive"]) if os.environ.get("OneDrive") else None
 _onedrive_folders = tuple(_onedrive / name for name in ("Documents", "Desktop", "Pictures")) if _onedrive else ()
 ALLOWED_READ_ROOTS = tuple(dict.fromkeys((ROOT, *_user_folders, *_onedrive_folders)))
 ALLOWED_WRITE_ROOTS = ALLOWED_READ_ROOTS
+
+# Cartelle in sola lettura per i tool dell'LLM (anche se contenute dentro
+# Documents o un'altra radice scrivibile). I moduli interni di Phis
+# (memory_store, tuning, save_user_settings, ecc.) non passano dai tool LLM
+# e continuano a scrivere normalmente i propri file.
+READ_ONLY_ROOTS: tuple[Path, ...] = (ROOT,)
+
+# Cartelle bloccate anche in lettura e in elenco per i tool dell'LLM:
+# - ovunque: nomi in BLOCKED_DIR_NAMES (es. .git)
+# - dentro ROOT: nomi in BLOCKED_PROJECT_DIR_NAMES (.git, data, logs)
+BLOCKED_DIR_NAMES: frozenset[str] = frozenset({".git"})
+BLOCKED_PROJECT_DIR_NAMES: frozenset[str] = frozenset({".git", "data", "logs"})
+
+# File/pattern bloccati ovunque in lettura, elenco, scrittura e cancellazione
+# (confrontati case-insensitive sul nome normalizzato di ogni segmento).
+BLOCKED_FILE_PATTERNS: tuple[str, ...] = (
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "*.secret",
+    "*.kdbx",
+    "secrets.json",
+    "tokens.json",
+    "credentials.json",
+    "credentials.*.json",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+)
 ALLOWED_APPLICATIONS = {
     "notepad": "notepad.exe",
     "calcolatrice": "calc.exe",

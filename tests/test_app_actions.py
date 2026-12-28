@@ -252,11 +252,17 @@ class ExecuteTests(unittest.TestCase):
         startfile.assert_called_once_with(url)
 
     def test_vscode_open_target_configured_project(self):
-        with mock.patch.object(app_actions, "_code_executable",
-                               return_value="C:\\code.cmd"), \
-             mock.patch.object(app_actions, "_popen_cli") as popen:
-            result, _ = self._run(
-                "vscode.open_target", {"target": "phis"}, "apri phis in vscode")
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = Path(tmp) / "phis-local"
+            project_dir.mkdir()
+            with mock.patch.dict(app_actions.CATALOG["vscode_projects"],
+                                 {"phis": str(project_dir)}, clear=False), \
+                 mock.patch.object(app_actions, "_code_executable",
+                                   return_value="C:\\code.cmd"), \
+                 mock.patch.object(app_actions, "_popen_cli") as popen:
+                result, _ = self._run(
+                    "vscode.open_target", {"target": "phis"}, "apri phis in vscode")
         self.assertTrue(result["ok"], result)
         args = popen.call_args[0]
         self.assertEqual(args[0], "C:\\code.cmd")
@@ -318,11 +324,14 @@ class ConfigLoadTests(unittest.TestCase):
             tmp_path.unlink(missing_ok=True)
 
     def test_catalog_file_loads(self):
-        # Il file reale deve essere valido e completo.
-        raw = json.loads(app_actions.APP_ACTIONS_PATH.read_text(encoding="utf-8"))
+        # Il file di esempio tracciato su Git deve essere valido e senza percorsi personali.
+        example_path = config.ROOT / "app_actions.example.json"
+        raw = json.loads(example_path.read_text(encoding="utf-8"))
         self.assertIsInstance(raw.get("settings_pages"), dict)
         self.assertIsInstance(raw.get("vscode_projects"), dict)
         self.assertIsInstance(raw.get("media_phrases"), dict)
+        for project_path in raw["vscode_projects"].values():
+            self.assertNotIn("C:\\Users\\", project_path)
 
 
 if __name__ == "__main__":

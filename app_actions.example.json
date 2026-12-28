@@ -1,0 +1,166 @@
+{
+  "settings_pages": {
+    "wi fi": "ms-settings:network-wifi",
+    "wireless": "ms-settings:network-wifi",
+    "suoni": "ms-settings:sound",
+    "audio del pc": "ms-settings:sound",
+    "schermo": "ms-settings:display",
+    "display": "ms-settings:display",
+    "aggiornamenti di windows": "ms-settings:windowsupdate",
+    "windows update": "ms-settings:windowsupdate",
+    "app installate": "ms-settings:appsfeatures",
+    "applicazioni installate": "ms-settings:appsfeatures",
+    "privacy e sicurezza": "ms-settings:privacy",
+    "rete e internet": "ms-settings:network",
+    "sistema": "ms-settings:",
+    "sistema e informazione": "ms-settings:about",
+    "informazioni": "ms-settings:about",
+    "cartelle": "ms-settings:defaultapps",
+    "app predefinite": "ms-settings:defaultapps",
+    "login": "ms-settings:signinoptions",
+    "accesso": "ms-settings:signinoptions",
+    "schermo di blocco": "ms-settings:lockscreen",
+    "personalizzazione": "ms-settings:personalization",
+    "tema": "ms-settings:personalization-colors",
+    "colori": "ms-settings:personalization-colors",
+    "sfondo": "ms-settings:personalization-background",
+    "storico": "ms-settings:privacy-historysearch",
+    "diagnostica": "ms-settings:privacy-diagnosticdata",
+    "backup": "ms-settings:backup",
+    "ripristino": "ms-settings:recovery",
+    "attivazione": "ms-settings:activation",
+    "licenza": "ms-settings:activation",
+    "lingua": "ms-settings:regionlanguage",
+    "data e ora": "ms-settings:dateandtime",
+    "orologio": "ms-settings:dateandtime",
+    "geolocalizzazione": "ms-settings:privacy-location",
+    "posizione": "ms-settings:privacy-location",
+    "fotocamera": "ms-settings:privacy-webcam",
+    "microfono": "ms-settings:privacy-microphone",
+    "bluetooth e altri dispositivi": "ms-settings:bluetooth",
+    "dispositivi": "ms-settings:bluetooth",
+    "stampante": "ms-settings:printers",
+    "stampanti": "ms-settings:printers",
+    "wifi e rete": "ms-settings:network-wifi",
+    "ethernet": "ms-settings:network-ethernet",
+    "vpn": "ms-settings:network-vpn",
+    "hotspot": "ms-settings:network-mobilehotspot",
+    "risparmio energetico": "ms-settings:batterysaver",
+    "batteria e risparmio": "ms-settings:batterysaver",
+    "gestione attività": "ms-settings:taskbar",
+    "barra delle applicazioni": "ms-settings:taskbar",
+    "esplora file": "ms-settings:folder",
+    "cartella": "ms-settings:folder"
+  },
+  "vscode_projects": {
+    "phis": "C:\\percorso\\al\\progetto\\phis-local",
+    "phis local": "C:\\percorso\\al\\progetto\\phis-local"
+  },
+  "search_engines": {
+    "brave": {
+      "label": "Brave",
+      "search_url": "https://search.brave.com/search?q=",
+      "exe": "brave"
+    },
+    "chrome": {
+      "label": "Chrome",
+      "search_url": "https://www.google.com/search?q=",
+      "exe": "chrome"
+    },
+    "google chrome": {
+      "label": "Chrome",
+      "search_url": "https://www.google.com/search?q=",
+      "exe": "chrome"
+    },
+    "edge": {
+      "label": "Edge",
+      "search_url": "https://www.google.com/search?q=",
+      "exe": "msedge"
+    },
+    "msedge": {
+      "label": "Edge",
+      "search_url": "https://www.google.com/search?q=",
+      "exe": "msedge"
+    },
+    "firefox": {
+      "label": "Firefox",
+      "search_url": "https://www.google.com/search?q=",
+      "exe": "firefox"
+    }
+  },
+  "sites": {
+    "youtube": "https://www.youtube.com",
+    "github": "https://github.com",
+    "gmail": "https://mail.google.com",
+    "maps": "https://maps.google.com",
+    "google maps": "https://maps.google.com",
+    "drive": "https://drive.google.com",
+    "google drive": "https://drive.google.com",
+    "calendar": "https://calendar.google.com",
+    "netflix": "https://www.netflix.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "instagram": "https://www.instagram.com",
+    "facebook": "https://www.facebook.com",
+    "twitter": "https://x.com",
+    "x": "https://x.com",
+    "reddit": "https://www.reddit.com",
+    "stackoverflow": "https://stackoverflow.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "amazon": "https://www.amazon.it",
+    "microsoft store": "https://apps.microsoft.com",
+    "ms store": "https://apps.microsoft.com"
+  },
+  "media_phrases": {
+    "play_pause": [
+      "metti in pausa",
+      "metti pausa",
+      "pausa la musica",
+      "ferma la musica",
+      "stop la musica",
+      "metti in play",
+      "avvia la musica",
+      "metti la musica"
+    ],
+    "next": [
+      "prossima canzone",
+      "canzone successiva",
+      "salta canzone",
+      "prossimo brano",
+      "brano successivo",
+      "canzone prossima",
+      "passa alla canzone successiva"
+    ],
+    "prev": [
+      "canzone precedente",
+      "precedente",
+      "brano precedente",
+      "canzone scorsa",
+      "brano scorsa",
+      "torna alla canzone precedente"
+    ],
+    "vol_up": [
+      "alza il volume",
+      "alza volume",
+      "aumenta il volume",
+      "aumenta volume",
+      "alza audio",
+      "volume piu alto",
+      "metti il volume piu alto"
+    ],
+    "vol_down": [
+      "abbassa il volume",
+      "abbassa volume",
+      "diminuisci il volume",
+      "abbassa audio",
+      "volume piu basso",
+      "metti il volume piu basso"
+    ],
+    "mute": [
+      "muto",
+      "silenzia",
+      "togli il muto",
+      "attiva il muto",
+      "disattiva il muto"
+    ]
+  }
+}
