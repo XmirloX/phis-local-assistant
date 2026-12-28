@@ -8,14 +8,14 @@ Nessun modello vision: zero VRAM aggiuntiva.
 from __future__ import annotations
 
 import ctypes
+import base64
+import io
 import json
 import os
 import re
 import subprocess
-import tempfile
 import time
 from ctypes import wintypes
-from pathlib import Path
 from typing import Any
 
 import config
@@ -338,7 +338,7 @@ def _read_selection(target_hwnd: int) -> str | None:
     try:
         saved = pyperclip.paste()
     except Exception:
-        saved = None
+        return None
     previous_foreground = _foreground_hwnd()
     focused = previous_foreground == target_hwnd
     # Default: mai rubare il focus (niente SW_RESTORE/SetForegroundWindow) per
@@ -347,25 +347,26 @@ def _read_selection(target_hwnd: int) -> str | None:
     # direttamente all'OCR su bitmap, che non tocca affatto le finestre.
     if not focused and getattr(config, "SCREEN_STEAL_FOCUS", False):
         focused = _set_foreground(target_hwnd)
+    copied = None
     try:
         if not focused and previous_foreground != target_hwnd:
             return None
         time.sleep(0.15)
+        if _foreground_hwnd() != target_hwnd:
+            return None
         _send_ctrl_c()
         time.sleep(0.25)
         try:
             copied = pyperclip.paste()
         except Exception:
-            copied = ""
+            copied = None
         if copied and copied != saved:
             return copied
         return None
     finally:
         try:
-            if saved is not None:
+            if copied is not None and copied != saved and pyperclip.paste() == copied:
                 pyperclip.copy(saved)
-            elif saved is None:
-                pyperclip.copy("")
         except Exception:
             pass
         if focused and previous_foreground and previous_foreground != target_hwnd:
@@ -421,34 +422,24 @@ def _capture_screen_fallback(rect: tuple[int, int, int, int]):
 
 
 def _ocr_image(image) -> str:
-    """OCR locale via Windows.Media.Ocr; ritorna il testo o solleva RuntimeError."""
-    config.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(suffix=".png", dir=config.RUNTIME_DIR,
-                                     prefix="screen-", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        if max(image.size) > _MAX_IMAGE_DIM:
-            scale = _MAX_IMAGE_DIM / max(image.size)
-            image = image.resize((max(1, int(image.width * scale)),
-                                  max(1, int(image.height * scale))))
-        image.save(tmp_path, "PNG")
-        script = config.ROOT / "screen_ocr.ps1"
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(script), "-Path", str(tmp_path)],
-            capture_output=True, timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or b"").decode("utf-8", errors="replace").strip()[:300]
-            raise RuntimeError(f"OCR non riuscito: {detail or f'exit code {result.returncode}'}")
-        text = result.stdout.decode("utf-8", errors="replace").strip()
-        return text
-    finally:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    """Run local Windows OCR with the PNG held in memory."""
+    if max(image.size) > _MAX_IMAGE_DIM:
+        scale = _MAX_IMAGE_DIM / max(image.size)
+        image = image.resize((max(1, int(image.width * scale)),
+                              max(1, int(image.height * scale))))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    script = config.ROOT / "screen_ocr.ps1"
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(script), "-FromStdin"],
+        input=base64.b64encode(buffer.getvalue()), capture_output=True, timeout=30,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or b"").decode("utf-8", errors="replace").strip()[:300]
+        raise RuntimeError(f"OCR non riuscito: {detail or f'exit code {result.returncode}'}")
+    return result.stdout.decode("utf-8", errors="replace").strip()
 
 
 # --- Router deterministico: selezione -> keyword -> OCR -> vision ---------

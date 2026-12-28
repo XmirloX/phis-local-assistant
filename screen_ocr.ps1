@@ -1,6 +1,9 @@
 # Estrae il testo da una immagine tramite Windows.Media.Ocr (Windows 10/11).
-# Uso: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File screen_ocr.ps1 -Path <png>
-param([Parameter(Mandatory=$true)][string]$Path)
+# Accetta un percorso oppure PNG codificato Base64 da stdin.
+param(
+    [Parameter(ParameterSetName='File', Mandatory=$true)][string]$Path,
+    [Parameter(ParameterSetName='Stdin', Mandatory=$true)][switch]$FromStdin
+)
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
@@ -21,8 +24,14 @@ function Await-Op($op, [type]$resultType) {
     return $task.Result
 }
 
-$file = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
-$stream = Await-Op ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+if ($FromStdin) {
+    $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
+    $memory = [System.IO.MemoryStream]::new($bytes, $false)
+    $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)
+} else {
+    $file = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
+    $stream = Await-Op ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+}
 $decoder = Await-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await-Op ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 
