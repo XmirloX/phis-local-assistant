@@ -23,6 +23,7 @@ import config
 import memory_store
 import screen_context
 import tuning
+import turn_control
 
 UI_DIR = config.ROOT / "ui"
 INDEX_HTML = UI_DIR / "index.html"
@@ -53,10 +54,16 @@ class Api:
         self._ready = False
         self._chat_session = False
         self._chat_only_next_start = False
-        self._assistant_stream_open = False
         self._delta_buffer: list[str] = []
         self._pending_screen: dict | None = None
         self._screen_busy = False
+        self._screen_lock = threading.RLock()
+        self._screen_generation = 0
+        self._control_lock = threading.RLock()
+        self._turn_id = None
+        self._confirmation = None
+        self._reset_ack_pending = False
+        self._hotkey_state = None
         self._screen_share = False
         # Mini-Phis galleggiante
         self._holder: dict | None = None
@@ -76,6 +83,7 @@ class Api:
         self._mic_test_running = False
         self._calibration_running = False
         self._ollama_models: list[str] = []
+        self._ollama_online: bool | None = None
         self._prompt_overhead: int | None = None
         self._calibration_snapshot: dict | None = None
         self._calibration_noise = None
@@ -185,9 +193,41 @@ class Api:
             "owner_ok": (config.current_windows_user() or "").casefold()
                         == config.OWNER_WINDOWS_USER.casefold(),
             "models": list(self._ollama_models),
+            "ollama_online": self._ollama_online,
+            "engines": {"whisper": self._whisper_state, "piper": self._piper_state,
+                        "ollama": self._ollama_state},
             "context": config.OLLAMA_CONTEXT,
             "prompt_overhead": self._prompt_overhead_tokens(),
+            "hotkey_status": self._hotkey_state,
+            "screen_share": self._screen_share,
+            "screen_context": (self._pending_screen and {
+                k: self._pending_screen.get(k) for k in (
+                    "label", "source", "text", "window_title", "process", "self_window")}),
+            "turn_id": self._turn_id,
+            "confirmation": self._confirmation,
         }
+
+    def cancel_turn(self, token: str) -> bool:
+        with self._control_lock:
+            if not token or token != self._turn_id:
+                return False
+            try:
+                turn_control.write_control(config.TURN_CANCEL_DIR, token, True)
+                return True
+            except (OSError, ValueError):
+                return False
+
+    def confirm_action(self, token: str, approved: bool) -> bool:
+        with self._control_lock:
+            if (not self._confirmation or token != self._confirmation.get("id")
+                    or type(approved) is not bool):
+                return False
+            try:
+                turn_control.write_control(config.CONFIRM_REPLY_DIR, token, {"approved": approved})
+                self._confirmation = None
+                return True
+            except (OSError, ValueError):
+                return False
 
     def _prompt_overhead_tokens(self) -> int:
         """Stima dei token di system prompt + schemi strumenti (~1 tok / 4 char)."""
@@ -205,6 +245,7 @@ class Api:
     def refresh_ollama_models(self) -> None:
         def query() -> None:
             names: list[str] = []
+            online = False
             try:
                 request = urllib.request.Request(
                     config.OLLAMA_BASE_URL.rstrip("/") + "/api/tags", method="GET")
@@ -213,6 +254,7 @@ class Api:
                 names = sorted({
                     str(item.get("name", "")).strip()
                     for item in data.get("models", []) if item.get("name")})
+                online = True
             except Exception:
                 names = []
             saved = str(config.USER_SETTINGS.get("ollama_model") or config.DEFAULT_OLLAMA_MODEL)
@@ -222,7 +264,10 @@ class Api:
             if not values:
                 values = [saved or config.DEFAULT_OLLAMA_MODEL]
             self._ollama_models = values
+            self._ollama_online = online
             self._emit({"type": "models", "names": values, "selected": saved})
+            self._emit({"type": "models_status", "online": online,
+                        "selected_installed": saved in names})
         threading.Thread(target=query, name="phis-web-models", daemon=True).start()
 
     def set_ollama_model(self, model: str) -> bool:
@@ -486,16 +531,25 @@ class Api:
     # -- chat ------------------------------------------------------------
     def new_chat(self) -> None:
         """Azzera la conversazione: UI subito, cronologia backend via file flag."""
-        self._pending_screen = None
-        self._set_screen_share(False)
+        with self._screen_lock:
+            self._screen_generation += 1
+            self._pending_screen = None
+            self._set_screen_share(False)
+        running = bool(self.process and self.process.poll() is None)
+        if running:
+            if self._turn_id:
+                self.cancel_turn(self._turn_id)
+            try:
+                config.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+                self._reset_ack_pending = True
+                config.CHAT_RESET_FILE.touch()
+            except OSError:
+                self._reset_ack_pending = False
+                self._emit({"type": "notify", "level": "error", "text": "Nuova chat non avviata."})
+                return
         self._emit({"type": "chat_reset"})
         self._emit({"type": "log_clear"})
         self._emit({"type": "screen_clear"})
-        try:
-            config.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-            config.CHAT_RESET_FILE.touch()
-        except OSError:
-            pass
 
     # -- contesto schermo (on-demand) ------------------------------------
     def capture_screen(self, user_query: str = "") -> None:
@@ -504,11 +558,13 @@ class Api:
         Il router (selezione -> keyword -> OCR -> vision) usa `user_query`
         per decidere se serve la Vision on-demand.
         """
-        if self._screen_busy:
-            self._emit({"type": "screen_context", "ok": False, "busy": True,
-                        "error": "Cattura già in corso…"})
-            return
-        self._screen_busy = True
+        with self._screen_lock:
+            if self._screen_busy:
+                self._emit({"type": "screen_context", "ok": False, "busy": True,
+                            "error": "Cattura già in corso…"})
+                return
+            self._screen_busy = True
+            generation = self._screen_generation
         mode = str(config.USER_SETTINGS.get("screen_mode", "auto"))
         query = str(user_query or "")[:500]
 
@@ -523,44 +579,50 @@ class Api:
                           "source": "none", "text": "", "error": str(exc)[:300],
                           "route_mode": mode, "motivo": "eccezione",
                           "vision_ms": 0, "vision_model": None, "_image": None}
-            finally:
+            with self._screen_lock:
                 self._screen_busy = False
-            ok = bool(result.get("ok"))
-            image = result.pop("_image", None)
-            if ok:
-                self._pending_screen = {
-                    "text": result["text"],
-                    "label": self._screen_label(result),
-                    "source": result.get("source"),
-                    "image": image,
-                }
-            else:
-                self._pending_screen = None
-            self._set_screen_share(ok)
-            title = str(result.get("window_title") or "-")
-            process = str(result.get("process") or "-")
-            self._emit({"type": "screen_analysis", "state": "done",
-                        "mode": result.get("source") or "none",
-                        "target": process, "title": title})
-            self_window = ("phis" in title.lower()
-                           and process.lower().startswith("python"))
-            warn = " [attenzione: possibile finestra Phis]" if self_window else ""
-            vision_ms = result.get("vision_ms") or 0
-            self._emit_log(
-                f'[SCREEN_ROUTER] mode={result.get("route_mode", mode)} '
-                f'scelta={result.get("source", "none")} '
-                f'motivo="{result.get("motivo", "-")}" '
-                f'target={process} title="{title}" '
-                f'via={result.get("target_via", "-")} '
-                f'source={result.get("source", "none")} '
-                f'chars={len(result.get("text") or "")} vision_ms={vision_ms}'
-                + (f" vision_model={result['vision_model']}" if result.get("vision_model") else "")
-                + (f" error={result.get('error')}" if result.get("error") else "")
-                + warn + "\n"
-            )
-            self._emit({"type": "screen_context", **result,
-                        "self_window": self_window,
-                        "label": self._screen_label(result) if ok else ""})
+                if generation != self._screen_generation:
+                    self._emit({"type": "screen_analysis", "state": "idle", "mode": "none"})
+                    return
+                ok = bool(result.get("ok"))
+                image = result.pop("_image", None)
+                if ok:
+                    self._pending_screen = {
+                        "text": result["text"],
+                        "label": self._screen_label(result),
+                        "source": result.get("source"),
+                        "window_title": result.get("window_title"),
+                        "process": result.get("process"),
+                        "self_window": result.get("self_window", False),
+                        "image": image,
+                    }
+                else:
+                    self._pending_screen = None
+                self._set_screen_share(ok)
+                title = str(result.get("window_title") or "-")
+                process = str(result.get("process") or "-")
+                self._emit({"type": "screen_analysis", "state": "done",
+                            "mode": result.get("source") or "none",
+                            "target": process, "title": title})
+                self_window = ("phis" in title.lower()
+                               and process.lower().startswith("python"))
+                warn = " [attenzione: possibile finestra Phis]" if self_window else ""
+                vision_ms = result.get("vision_ms") or 0
+                self._emit_log(
+                    f'[SCREEN_ROUTER] mode={result.get("route_mode", mode)} '
+                    f'scelta={result.get("source", "none")} '
+                    f'motivo="{result.get("motivo", "-")}" '
+                    f'target={process} title="{title}" '
+                    f'via={result.get("target_via", "-")} '
+                    f'source={result.get("source", "none")} '
+                    f'chars={len(result.get("text") or "")} vision_ms={vision_ms}'
+                    + (f" vision_model={result['vision_model']}" if result.get("vision_model") else "")
+                    + (f" error={result.get('error')}" if result.get("error") else "")
+                    + warn + "\n"
+                )
+                self._emit({"type": "screen_context", **result,
+                            "self_window": self_window,
+                            "label": self._screen_label(result) if ok else ""})
 
         threading.Thread(target=work, name="phis-screen-capture", daemon=True).start()
 
@@ -577,9 +639,11 @@ class Api:
         return f"{title}{suffix} · {chars:,} caratteri".replace(",", ".")
 
     def clear_screen_context(self) -> None:
-        self._pending_screen = None
-        self._set_screen_share(False)
-        self._emit({"type": "screen_clear"})
+        with self._screen_lock:
+            self._screen_generation += 1
+            self._pending_screen = None
+            self._set_screen_share(False)
+            self._emit({"type": "screen_clear"})
 
     # -- Mini-Phis galleggiante ------------------------------------------
     _MINI_GEOMETRY_FILE = config.RUNTIME_DIR / "mini-geometry.json"
@@ -767,14 +831,20 @@ class Api:
         text = str(text or "").strip()
         if not text:
             return False
+        with self._screen_lock:
+            original_screen = self._pending_screen if attach_screen else None
+            pending_screen = dict(original_screen) if original_screen else None
+        if attach_screen and pending_screen is None:
+            self._emit({"type": "notify", "level": "warn", "text": "Contesto schermo non più disponibile."})
+            return False
         running = bool(self.process and self.process.poll() is None)
         try:
             config.CHAT_INBOX_DIR.mkdir(parents=True, exist_ok=True)
             target = config.CHAT_INBOX_DIR / f"{time.time_ns()}.json"
             temporary = target.with_suffix(".tmp")
             payload: dict = {"text": text}
-            if attach_screen and self._pending_screen:
-                pending = self._pending_screen
+            if pending_screen:
+                pending = pending_screen
                 # Upgrade a Vision: se al momento della cattura la query non
                 # conteneva keyword visive/esercizi, ma il messaggio ora le
                 # contiene, descriviamo lo screenshot con moondream.
@@ -811,9 +881,6 @@ class Api:
                             f'error={vision.get("error")}\n'
                         )
                 payload["screen"] = pending["text"]
-                self._pending_screen = None
-                self._set_screen_share(False)
-                self._emit({"type": "screen_clear"})
             temporary.write_text(
                 json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(temporary, target)
@@ -824,6 +891,15 @@ class Api:
         if not running:
             self._chat_only_next_start = True
             self.start()
+            if not self.process or self.process.poll() is not None:
+                target.unlink(missing_ok=True)
+                return False
+        if original_screen is not None:
+            with self._screen_lock:
+                if self._pending_screen is original_screen:
+                    self._pending_screen = None
+                    self._set_screen_share(False)
+                    self._emit({"type": "screen_clear"})
         return True
 
     # -- ciclo di vita del processo ---------------------------------------
@@ -856,7 +932,6 @@ class Api:
         self._pending_log_text = ""
         self._log_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._started_at = time.monotonic()
-        self._assistant_stream_open = False
         self._delta_buffer = []
         marker = f"\n--- Avvio {datetime.now().astimezone().strftime('%d/%m/%Y %H:%M:%S')} ---\n"
         self._emit({"type": "chat_reset"})
@@ -999,6 +1074,30 @@ class Api:
         self._emit({"type": "chat_delta", "text": text})
 
     def _process_chat_line(self, line: str) -> None:
+        for prefix, event_type in (("PHIS_TURN | ", "turn"), ("PHIS_CONFIRM | ", "confirmation")):
+            if line.startswith(prefix):
+                self._flush_chat_deltas()
+                try:
+                    item = json.loads(line[len(prefix):])
+                    with self._control_lock:
+                        if event_type == "turn":
+                            if item.get("state") == "start":
+                                self._turn_id = item.get("id")
+                            elif item.get("id") == self._turn_id:
+                                self._turn_id = None
+                                self._confirmation = None
+                        elif item.get("state") == "open":
+                            self._confirmation = item
+                        elif self._confirmation and item.get("id") == self._confirmation.get("id"):
+                            self._confirmation = None
+                        self._emit({"type": event_type, **item})
+                except (ValueError, TypeError, AttributeError):
+                    pass
+                return
+        if line.startswith("PHIS_STREAM_RESET | "):
+            self._delta_buffer.clear()
+            self._emit({"type": "stream_reset"})
+            return
         delta_prefix = "PHIS_CHAT_DELTA | "
         if line.startswith(delta_prefix):
             try:
@@ -1022,8 +1121,10 @@ class Api:
                 pass
             return
         if line.startswith("PHIS_CHAT_RESET |"):
-            self._assistant_stream_open = False
-            self._emit({"type": "chat_reset"})
+            if self._reset_ack_pending:
+                self._reset_ack_pending = False
+            else:
+                self._emit({"type": "chat_reset"})
             return
         prefix = "PHIS_CHAT | "
         if not line.startswith(prefix):
@@ -1032,11 +1133,7 @@ class Api:
             item = json.loads(line[len(prefix):])
             role, text = item.get("role"), item.get("text")
             if role in {"user", "assistant"} and isinstance(text, str) and text.strip():
-                if role == "assistant" and self._assistant_stream_open:
-                    self._assistant_stream_open = False
-                    self._emit({"type": "chat", "role": "assistant", "text": text.strip()})
-                else:
-                    self._emit({"type": "chat", "role": role, "text": text})
+                self._emit({"type": "chat", "role": role, "text": text})
         except (json.JSONDecodeError, AttributeError, TypeError):
             self._emit({"type": "chat", "role": "system",
                         "text": "Evento conversazione non leggibile; consulta il registro tecnico."})
@@ -1235,7 +1332,7 @@ class Api:
         config.STOP_FILE.unlink(missing_ok=True)
         self._ready = False
         self._chat_session = False
-        self._assistant_stream_open = False
+        self._reset_ack_pending = False
         self._mic_enabled = not config.MIC_LOCK_FILE.exists()
         self._whisper_state = "fermo"
         self._piper_state = "fermo"
@@ -1547,8 +1644,9 @@ def main() -> None:
     api._holder = holder
 
     def _hotkey_status(ok: bool, label: str, norm: str, error: str) -> None:
-        api._emit({"type": "hotkey_status", "ok": ok, "combo": label,
-                   "hotkey": norm, "error": error})
+        api._hotkey_state = {"type": "hotkey_status", "ok": ok, "combo": label,
+                             "hotkey": norm, "error": error}
+        api._emit(api._hotkey_state)
 
     api._hotkey = _GlobalHotkey(
         api._mini_hotkey_event.set,

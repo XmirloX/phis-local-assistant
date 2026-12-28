@@ -24,6 +24,7 @@ import error_memory
 import memory_store
 import tools
 import tuning
+import turn_control
 from audio_io import AudioEngine
 from sentence_stream import SentenceStreamBuffer
 from sentinel import Sentinel
@@ -80,6 +81,23 @@ def _confirm_speech_verdict(text: str, timing: dict[str, Any]) -> str:
     return "invalid"
 _OLLAMA_REQUEST_LOCK = threading.Lock()
 _INTERACTIVE_ACTIVE = threading.Event()
+_TURN_CANCEL = threading.Event()
+
+
+def _turn_interrupted() -> bool:
+    return _TURN_CANCEL.is_set() or config.STOP_FILE.exists()
+
+
+def _control_event(prefix: str, **payload: Any) -> None:
+    print(prefix + " | " + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def _watch_turn(token: str, audio: AudioEngine, done: threading.Event) -> None:
+    while not done.wait(0.08):
+        if turn_control.take_control(config.TURN_CANCEL_DIR, token) is True:
+            _TURN_CANCEL.set()
+            audio.cancel_speech_stream(wait=False)
+            return
 
 # Consolidamento memoria: parte solo dopo questo periodo di inattivita'.
 MEMORY_IDLE_SECONDS = 180
@@ -102,7 +120,7 @@ def _emit_chat_delta(text: str) -> None:
 
 
 def _reset_chat_stream() -> None:
-    print("PHIS_CHAT_RESET | {}", flush=True)
+    print("PHIS_STREAM_RESET | {}", flush=True)
 
 
 def _configure_utf8_stdio() -> None:
@@ -296,7 +314,7 @@ def _ollama_chat_stream(
 ) -> dict[str, Any]:
     preparation_started_at = time.perf_counter()
     while not _OLLAMA_REQUEST_LOCK.acquire(timeout=0.2):
-        if config.STOP_FILE.exists():
+        if _turn_interrupted():
             raise InterruptedError("Arresto richiesto dal launcher.")
     try:
         return _ollama_chat_stream_once(messages, with_tools, on_content, turn_metrics,
@@ -363,7 +381,7 @@ def _ollama_chat_stream_once(
     preparation_started_at: float | None = None,
     tool_schemas: list | None = None,
 ) -> dict[str, Any]:
-    if config.STOP_FILE.exists():
+    if _turn_interrupted():
         raise InterruptedError("Arresto richiesto dal launcher.")
     started_at = time.perf_counter()
     response_holder: dict[str, Any] = {}
@@ -372,7 +390,7 @@ def _ollama_chat_stream_once(
 
     def interrupt_on_stop() -> None:
         while not watcher_done.wait(0.08):
-            if not config.STOP_FILE.exists():
+            if not _turn_interrupted():
                 continue
             if _interrupt_pending_stream(response_holder, response_lock):
                 return
@@ -382,7 +400,7 @@ def _ollama_chat_stream_once(
     preparation_recorded = False
     try:
         _require_gpu_headroom()
-        if config.STOP_FILE.exists():
+        if _turn_interrupted():
             raise InterruptedError("Arresto richiesto dal launcher.")
         body: dict[str, Any] = {
             "model": config.OLLAMA_MODEL_NAME,
@@ -416,11 +434,11 @@ def _ollama_chat_stream_once(
         with opener.open(request, timeout=240) as response:
             with response_lock:
                 response_holder["response"] = response
-            if config.STOP_FILE.exists():
+            if _turn_interrupted():
                 _close_stream_response(response)
                 raise InterruptedError("Arresto richiesto dal launcher.")
             for raw_line in response:
-                if config.STOP_FILE.exists():
+                if _turn_interrupted():
                     _close_stream_response(response)
                     raise InterruptedError("Arresto richiesto dal launcher.")
                 if not raw_line.strip():
@@ -473,7 +491,7 @@ def _ollama_chat_stream_once(
                                 turn_metrics[dst_key] = int(
                                     turn_metrics.get(dst_key, 0)) + int(value)
                     break
-        if config.STOP_FILE.exists():
+        if _turn_interrupted():
             raise InterruptedError("Arresto richiesto dal launcher.")
         if not stream_done:
             raise RuntimeError("Lo stream di Ollama è terminato prima della risposta completa.")
@@ -486,7 +504,7 @@ def _ollama_chat_stream_once(
                 ensure_ascii=False), flush=True)
         return {"message": message}
     except Exception as exc:
-        if config.STOP_FILE.exists():
+        if _turn_interrupted():
             raise InterruptedError("Arresto richiesto dal launcher.") from exc
         if isinstance(exc, urllib.error.URLError):
             raise RuntimeError(
@@ -638,7 +656,7 @@ def _confirmation_text(kind: str, payload: Any) -> str:
 
 
 def _wait_confirmation(audio: AudioEngine, positive: set[str], negative: set[str],
-                       *, fresh_only: bool = False) -> bool:
+                       *, fresh_only: bool = False, challenge: str | None = None) -> bool:
     """Only explicit replies authorize an action; preserve unrelated queued events."""
     deferred: list[tuple[str, Any]] = []
     deadline = time.monotonic() + config.CONFIRMATION_TIMEOUT_SECONDS
@@ -649,7 +667,11 @@ def _wait_confirmation(audio: AudioEngine, positive: set[str], negative: set[str
                     deferred.append(audio.get_event(timeout=0))
                 except queue.Empty:
                     break
-        while time.monotonic() < deadline and not config.STOP_FILE.exists():
+        while time.monotonic() < deadline and not _turn_interrupted():
+            if challenge:
+                reply = turn_control.take_control(config.CONFIRM_REPLY_DIR, challenge)
+                if isinstance(reply, dict) and type(reply.get("approved")) is bool:
+                    return reply["approved"] and not _turn_interrupted()
             try:
                 kind, payload = audio.get_event(timeout=min(0.1, max(0.01, deadline - time.monotonic())))
             except queue.Empty:
@@ -665,13 +687,28 @@ def _wait_confirmation(audio: AudioEngine, positive: set[str], negative: set[str
                     timing = payload.get("timing", {}) if isinstance(payload, dict) else {}
                     if _confirm_speech_verdict(normalized, timing) != "pos":
                         return False
-                return not config.STOP_FILE.exists()
+                return not _turn_interrupted()
             if kind == "typed":
                 deferred.append((kind, payload))
             # Unrecognized speech cannot authorize an action.
         return False
     finally:
         audio.restore_events(deferred)
+
+
+def _confirm_step(audio: AudioEngine, level: int, step: int, preview: str,
+                  positive: set[str], negative: set[str]) -> bool:
+    if _turn_interrupted():
+        return False
+    challenge = turn_control.new_id()
+    _control_event("PHIS_CONFIRM", state="open", id=challenge, level=level,
+                   step=step, preview=preview)
+    try:
+        accepted = _wait_confirmation(audio, positive, negative, fresh_only=True, challenge=challenge)
+        return accepted and not _turn_interrupted()
+    finally:
+        turn_control.clear_control(config.CONFIRM_REPLY_DIR, challenge)
+        _control_event("PHIS_CONFIRM", state="closed", id=challenge)
 
 
 def _request_confirmation(audio: AudioEngine, level: int, preview: str) -> bool:
@@ -682,20 +719,21 @@ def _request_confirmation(audio: AudioEngine, level: int, preview: str) -> bool:
     if level == 2:
         audio.speak(preview + " " + hint)
         print(f"PHIS_STATUS:CONFIRMATION | {visible_preview} {hint}", flush=True)
-        return _wait_confirmation(audio, {"si", "confermo", "procedi", "ok", "si confermo"},
-                                  {"no", "annulla", "stop", "non confermo"}, fresh_only=True)
+        return _confirm_step(audio, level, 1, visible_preview,
+                             {"si", "confermo", "procedi", "ok", "si confermo"},
+                             {"no", "annulla", "stop", "non confermo"})
     if level == 3:
         first = ("Scrivi" if chat_mode else "Di'") + " confermo azione critica entro dieci secondi."
         audio.speak(preview + " " + first)
         print(f"PHIS_STATUS:CONFIRMATION | {visible_preview} {first}", flush=True)
-        if not _wait_confirmation(audio, {"confermo azione critica"},
-                                  {"no", "annulla", "stop"}, fresh_only=True):
+        if not _confirm_step(audio, level, 1, visible_preview,
+                             {"confermo azione critica"}, {"no", "annulla", "stop"}):
             return False
         second = ("Scrivi" if chat_mode else "Di'") + " confermo eliminazione entro dieci secondi."
         audio.speak(second)
         print(f"PHIS_STATUS:CONFIRMATION | {second}", flush=True)
-        return _wait_confirmation(audio, {"confermo eliminazione"},
-                                  {"no", "annulla", "stop"}, fresh_only=True)
+        return _confirm_step(audio, level, 2, visible_preview + " — conferma critica finale",
+                             {"confermo eliminazione"}, {"no", "annulla", "stop"})
     return False
 
 
@@ -1729,7 +1767,7 @@ def _answer(
     # Schemi tool del turno: decisi una volta (classifier/bundle/-off) e
     # riusati per tutte le chiamate del loop, così il prefisso resta stabile.
     while True:
-        if config.STOP_FILE.exists():
+        if _turn_interrupted():
             raise InterruptedError("Arresto richiesto dal launcher.")
         sentence_buffer = SentenceStreamBuffer()
         speech_guard = _JsonSpeechGuard()
@@ -1802,7 +1840,7 @@ def _answer(
                 if speech_guard.allow(sentence):
                     audio.queue_speech_sentence(sentence)
             audio.finish_speech_stream()
-            if config.STOP_FILE.exists():
+            if _turn_interrupted():
                 raise InterruptedError("Arresto richiesto dal launcher.")
             history.extend([{"role": "user", "content": command}, {"role": "assistant", "content": answer}])
             # Taglio a blocchi invece che scivolante: lo storico cresce solo
@@ -1821,7 +1859,7 @@ def _answer(
         audio.cancel_speech_stream(wait=True)
         _reset_chat_stream()
         for call in tool_calls:
-            if config.STOP_FILE.exists():
+            if _turn_interrupted():
                 raise InterruptedError("Arresto richiesto dal launcher; nessuno strumento successivo è stato eseguito.")
             calls += 1
             if calls > config.MAX_TOOL_CALLS_PER_TURN:
@@ -1880,6 +1918,13 @@ def _typed_request_watcher(audio: AudioEngine) -> None:
     while not config.STOP_FILE.exists():
         try:
             inbox.mkdir(parents=True, exist_ok=True)
+            reset_file = config.CHAT_RESET_FILE
+            if reset_file.exists():
+                try:
+                    reset_file.unlink(missing_ok=True)
+                    audio.events.put(("chat_reset", ""))
+                except OSError:
+                    pass
             for path in sorted(inbox.glob("*.json")):
                 try:
                     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -1893,13 +1938,6 @@ def _typed_request_watcher(audio: AudioEngine) -> None:
                     pass
                 if message:
                     audio.events.put(("typed", (message, screen)))
-            reset_file = config.CHAT_RESET_FILE
-            if reset_file.exists():
-                try:
-                    reset_file.unlink(missing_ok=True)
-                    audio.events.put(("chat_reset", ""))
-                except OSError:
-                    pass
         except OSError:
             pass
         time.sleep(0.12)
@@ -2121,6 +2159,8 @@ def main() -> int:
                 answer, response_streamed = _answer(command, history, audio, turn_metrics,
                                                     screen_context=screen_context)
             except Exception as exc:
+                if _TURN_CANCEL.is_set():
+                    raise InterruptedError("Turno annullato.") from exc
                 response_streamed = False
                 turn_metrics["status"] = "error"
                 error = str(exc)
@@ -2130,6 +2170,8 @@ def main() -> int:
                 else:
                     answer = error
                 print(f"PHIS_STATUS:TURN_ERROR | {config.log_line(error[:160])}", flush=True)
+        if _TURN_CANCEL.is_set():
+            raise InterruptedError("Turno annullato.")
         if config.STOP_FILE.exists():
             _emit_turn_metric(turn_metrics, turn_index, "cancelled")
             audio.set_turn_first_audio_callback(None)
@@ -2205,10 +2247,30 @@ def main() -> int:
         return False
 
     def run_turn(*args: Any, **kwargs: Any) -> bool:
+        token = turn_control.new_id()
+        done = threading.Event()
+        _TURN_CANCEL.clear()
         _INTERACTIVE_ACTIVE.set()
+        _control_event("PHIS_TURN", state="start", id=token)
+        watcher = threading.Thread(target=_watch_turn, args=(token, audio, done),
+                                   name="phis-turn-control", daemon=True)
+        watcher.start()
         try:
             return _run_turn(*args, **kwargs)
+        except InterruptedError:
+            if not _TURN_CANCEL.is_set():
+                raise
+            audio.cancel_speech_stream(wait=True)
+            _emit_turn_metric({"status": "cancelled"}, turn_index, "cancelled")
+            return False
         finally:
+            done.set()
+            watcher.join(timeout=0.3)
+            turn_control.clear_control(config.TURN_CANCEL_DIR, token)
+            audio.set_turn_first_audio_callback(None)
+            audio.set_turn_tts_start_callback(None)
+            _control_event("PHIS_TURN", state="end", id=token, cancelled=_TURN_CANCEL.is_set())
+            _TURN_CANCEL.clear()
             _INTERACTIVE_ACTIVE.clear()
 
     try:
@@ -2253,7 +2315,7 @@ def main() -> int:
                 continue
             if kind == "chat_reset":
                 history.clear()
-                _reset_chat_stream()
+                print("PHIS_CHAT_RESET | {}", flush=True)
                 print("PHIS_STATUS:CHATRESET | Conversazione azzerata; contesto del modello ripulito.", flush=True)
                 continue
             if kind == "memory_pending":
