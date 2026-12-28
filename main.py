@@ -2,6 +2,7 @@
 """Phis voice assistant: wake-word loop, Ollama tool calls, consent, and Sentinel."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import queue
@@ -305,6 +306,41 @@ def _close_stream_response(response: Any) -> None:
         pass
 
 
+class _TrackedHTTPHandler(urllib.request.HTTPHandler):
+    """Expose the socket while Ollama is still waiting for response headers."""
+
+    def __init__(self, holder: dict[str, Any], lock: threading.Lock) -> None:
+        super().__init__()
+        self._holder = holder
+        self._lock = lock
+
+    def http_open(self, request):
+        def connection_factory(host, **kwargs):
+            connection = http.client.HTTPConnection(host, **kwargs)
+            with self._lock:
+                self._holder["connection"] = connection
+            return connection
+
+        return self.do_open(connection_factory, request)
+
+
+def _interrupt_pending_stream(holder: dict[str, Any], lock: threading.Lock) -> bool:
+    with lock:
+        response = holder.get("response")
+        connection = holder.get("connection")
+    if response is not None:
+        _close_stream_response(response)
+        return True
+    sock = getattr(connection, "sock", None)
+    if sock is None:
+        return False
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    return True
+
+
 def _ollama_chat_stream_once(
     messages: list[dict[str, Any]],
     with_tools: bool,
@@ -324,10 +360,7 @@ def _ollama_chat_stream_once(
         while not watcher_done.wait(0.08):
             if not config.STOP_FILE.exists():
                 continue
-            with response_lock:
-                response = response_holder.get("response")
-            if response is not None:
-                _close_stream_response(response)
+            if _interrupt_pending_stream(response_holder, response_lock):
                 return
 
     watcher = threading.Thread(target=interrupt_on_stop, name="phis-ollama-cancel", daemon=True)
@@ -365,7 +398,8 @@ def _ollama_chat_stream_once(
         tool_calls: list[dict[str, Any]] = []
         stream_done = False
         prompt_eval_count = eval_count = None
-        with urllib.request.urlopen(request, timeout=240) as response:
+        opener = urllib.request.build_opener(_TrackedHTTPHandler(response_holder, response_lock))
+        with opener.open(request, timeout=240) as response:
             with response_lock:
                 response_holder["response"] = response
             if config.STOP_FILE.exists():
