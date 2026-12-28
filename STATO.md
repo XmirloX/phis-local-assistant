@@ -23,6 +23,7 @@ L’accesso a nuove cartelle, tipi di documento, rete o azioni di sistema richie
 - Il VAD usa la soglia configurata per iniziare e una soglia inferiore di 0,15 per mantenere la voce, con minimo 0,10. Dopo la chiusura conserva fino a circa 120 ms di coda per Whisper. L’attesa viene arrotondata per eccesso al blocco audio.
 - Verificare su microfono reale le parole perse e i tempi prima e dopo. Il rumore può prolungare un segmento con la soglia di mantenimento più bassa. Non sono ancora disponibili misure reali del beneficio.
 - `analyze_metrics.py` mostra anche il P95 interpolato per fase, oltre a mediana e massimo. Per confronti attendibili servono campioni omogenei e sessioni separate a caldo e a freddo.
+- Il tuning dei nuovi esperimenti confronta solo turni con lo stesso ingresso, percorso, uso dello schermo e tipo di latenza. Se mancano turni comparabili attende altri campioni. Gli esperimenti già avviati mantengono il comportamento precedente. Non distingue ancora sessioni a caldo e a freddo.
 - Restano in corso la valutazione comparabile di latenza e comprensione, e da affrontare le successive priorità della tabella.
 
 ## Correzioni dopo l’audit

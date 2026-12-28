@@ -9,6 +9,9 @@ cattura vocale usa una soglia di mantenimento VAD e conserva una breve coda
 per Whisper. Il beneficio sul microfono reale deve ancora essere misurato.
 Per riepilogare i tempi registrati esegui `.\\.venv\\Scripts\\python.exe analyze_metrics.py`.
 Il report include mediana, P95 e massimo.
+Il tuning confronta i nuovi esperimenti con turni comparabili per ingresso,
+percorso, schermo e tipo di latenza. Può attendere più a lungo se tali turni
+sono rari.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 

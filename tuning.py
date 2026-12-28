@@ -15,6 +15,7 @@ sessione inattiva e non fa lavoro nel percorso della risposta.
 from __future__ import annotations
 
 import json
+import math
 import os
 import statistics
 import threading
@@ -78,6 +79,7 @@ def _default_state() -> dict[str, Any]:
         "recent": [],          # ultime N sintesi evento {latency,error}
         "last_decision": None,
         "last_undo": None,
+        "_comparison": None,  # campioni interni, non esposti dalla UI
     }
 
 
@@ -290,14 +292,22 @@ def _event_summary(record: dict[str, Any]) -> dict[str, Any] | None:
     metrics = record.get("metrics")
     if not isinstance(metrics, dict):
         return None
+    def valid(value: Any) -> bool:
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0)
+
     latency = metrics.get("first_audio_s")
-    if not isinstance(latency, (int, float)):
-        latency = metrics.get("turn_s")
-    if not isinstance(latency, (int, float)):
+    kind = "first_audio"
+    if not valid(latency):
+        latency, kind = metrics.get("turn_s"), "turn"
+    if not valid(latency):
         return None
     signals = record.get("signals")
     error = bool(signals) or record.get("esito") == "error"
-    return {"latency": float(latency), "error": error}
+    cohort = json.dumps([str(record.get("via") or "unknown"),
+                         str(metrics.get("route") or "unknown"),
+                         bool(record.get("screen")), kind], separators=(",", ":"))
+    return {"latency": float(latency), "error": error, "cohort": cohort}
 
 
 def _median(values: list[float]) -> float | None:
@@ -383,9 +393,11 @@ def tick(audio: Any = None, chat_fn=None) -> None:
         events, new_offset = [], int(state.get("offset") or 0)
     changed = False
     recent: list[dict[str, Any]] = list(state.get("recent") or [])
+    new_summaries = []
     for record in events:
         summary = _event_summary(record)
         if summary is not None:
+            new_summaries.append(summary)
             recent.append(summary)
             recent = recent[-120:]
             changed = True
@@ -399,7 +411,14 @@ def tick(audio: Any = None, chat_fn=None) -> None:
     usable_events = sum(1 for e in events if _event_summary(e) is not None)
 
     if experiment and experiment.get("phase") == "measuring":
-        experiment["collected"] = int(experiment.get("collected") or 0) + usable_events
+        comparison = state.get("_comparison")
+        if isinstance(comparison, dict) and comparison.get("cohort"):
+            matching = [s for s in new_summaries if s["cohort"] == comparison["cohort"]]
+            comparison.setdefault("samples", []).extend(matching)
+            experiment["collected"] = len(comparison["samples"])
+        else:
+            # Compatibilità con un esperimento iniziato prima di questa versione.
+            experiment["collected"] = int(experiment.get("collected") or 0) + usable_events
         needed = int(state.get("min_interactions") or 30)
         if experiment["collected"] >= needed:
             _decide(state, recent, chat_fn)
@@ -418,7 +437,14 @@ def tick(audio: Any = None, chat_fn=None) -> None:
 
 def _baseline(recent: list[dict[str, Any]], state: dict[str, Any]) -> dict[str, Any] | None:
     window = int(state.get("baseline_window") or 60)
-    samples = recent[-window:]
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for sample in recent[-window:]:
+        cohort = sample.get("cohort")
+        if isinstance(cohort, str) and cohort:
+            groups.setdefault(cohort, []).append(sample)
+    if not groups:
+        return None
+    cohort, samples = max(groups.items(), key=lambda item: len(item[1]))
     if len(samples) < int(state.get("min_baseline_samples") or 8):
         return None
     latencies = [s["latency"] for s in samples]
@@ -426,6 +452,7 @@ def _baseline(recent: list[dict[str, Any]], state: dict[str, Any]) -> dict[str, 
         "latency_median": _median(latencies),
         "error_rate": _error_rate(samples),
         "samples": len(samples),
+        "cohort": cohort,
     }
 
 
@@ -445,6 +472,7 @@ def _start_experiment(state: dict[str, Any], recent: list[dict[str, Any]]) -> No
     baseline = _baseline(recent, state)
     if baseline is None:
         return
+    cohort = baseline.pop("cohort")
     old_value = get_current(name)
     ok, note = apply_value(name, value)
     if not ok:
@@ -466,6 +494,7 @@ def _start_experiment(state: dict[str, Any], recent: list[dict[str, Any]]) -> No
         "baseline": baseline,
         "started_utc": _utc_now(),
     }
+    state["_comparison"] = {"cohort": cohort, "samples": []}
     param_tried = state["param_states"].setdefault(name, {}).setdefault("tried", [])
     if str(value) not in {str(v) for v in param_tried}:
         param_tried.append(str(value))
@@ -484,7 +513,9 @@ def _decide(state: dict[str, Any], recent: list[dict[str, Any]],
     window = int(state.get("baseline_window") or 60)
     # Le ultime `collected` sintesi sono quelle dell'esperimento.
     collected = int(experiment.get("collected") or 0)
-    samples = recent[-max(collected, 1):]
+    comparison = state.get("_comparison")
+    samples = (comparison.get("samples", []) if isinstance(comparison, dict)
+               and comparison.get("cohort") else recent[-max(collected, 1):])
     exp_latency = _median([s["latency"] for s in samples])
     exp_errors = _error_rate(samples)
     baseline = experiment.get("baseline") or _baseline(recent, state) or {}
@@ -554,6 +585,7 @@ def _decide(state: dict[str, Any], recent: list[dict[str, Any]],
     print(f"PHIS_TUNING | {decision} {name}: {experiment.get('old_value')} -> "
           f"{experiment.get('new_value')} ({reason})", flush=True)
     state["experiment"] = None
+    state["_comparison"] = None
     state["events_since_decision"] = 0
     state["recent"] = recent[-window:]
     save_state(state)
@@ -662,6 +694,8 @@ def apply_pending_at_startup() -> None:
     if experiment and experiment.get("phase") == "pending_restart":
         experiment["phase"] = "measuring"
         experiment["collected"] = 0
+        if isinstance(state.get("_comparison"), dict):
+            state["_comparison"]["samples"] = []
         experiment["started_utc"] = _utc_now()
         save_state(state)
         _history({"event": "restart_resume", "param": experiment.get("param")})
