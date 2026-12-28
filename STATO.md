@@ -17,6 +17,13 @@ Questi interventi sono pianificati. Le soglie definitive dipendono dalle misure 
 
 L’accesso a nuove cartelle, tipi di documento, rete o azioni di sistema richiede una decisione esplicita. Le ricerche web richiedono connessione e possono trasmettere la query al motore scelto.
 
+## Piano approvato — prima modifica alla cattura vocale
+
+- La cattura conserva il blocco restituito da PortAudio dopo un overflow e avvisa che campioni precedenti potrebbero mancare.
+- Il VAD usa la soglia configurata per iniziare e una soglia inferiore di 0,15 per mantenere la voce, con minimo 0,10. Dopo la chiusura conserva fino a circa 120 ms di coda per Whisper. L’attesa viene arrotondata per eccesso al blocco audio.
+- Verificare su microfono reale le parole perse e i tempi prima e dopo. Il rumore può prolungare un segmento con la soglia di mantenimento più bassa. Non sono ancora disponibili misure reali del beneficio.
+- Restano in corso la valutazione comparabile di latenza e comprensione, e da affrontare le successive priorità della tabella.
+
 ## Correzioni dopo l’audit
 
 - A1/A10 separano il testo delle conferme dal contesto allegato, preservano gli eventi estranei e mostrano l’anteprima nello stato della UI.

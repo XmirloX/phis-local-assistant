@@ -4,7 +4,9 @@ Assistente vocale e chat locale per Windows. Il nome si modifica cambiando solo 
 
 Il piano per latenza, comprensione vocale, qualità delle risposte, azioni e
 tuning è in `STATO.md`, nella sezione «Obiettivi attuali e piano proposto».
-Le attività pianificate non sono ancora funzionalità disponibili.
+Le attività pianificate sono indicate in `STATO.md`. La prima modifica alla
+cattura vocale usa una soglia di mantenimento VAD e conserva una breve coda
+per Whisper. Il beneficio sul microfono reale deve ancora essere misurato.
 
 L'interfaccia desktop è `launcher_web.py` (pywebview/WebView2, tema scuro): chat, registro tecnico, impostazioni, Mini-Phis e icona nella system tray. `launcher.py` (CustomTkinter) resta come fallback.
 

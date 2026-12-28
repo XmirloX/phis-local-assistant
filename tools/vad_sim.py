@@ -7,6 +7,7 @@ mantenute nell'utterance e quanta attesa aggiunge il trailing silence.
 from __future__ import annotations
 
 import importlib.util
+import math
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
+from vad_timing import release_threshold, silence_frame_limit  # noqa: E402
 
 SR = 16000
 BLOCK = 512
@@ -44,8 +46,8 @@ def vad_probs(audio: np.ndarray, vad, torch, threshold: float) -> np.ndarray:
 
 def segment(probs: np.ndarray, silence_s: float) -> list[tuple[float, float, float]]:
     """Ritorna (start_s, end_s, coda_dopo_ultima_voce_s) per ogni utterance."""
-    preroll_n = int(round(PRE_ROLL_S * SR / BLOCK))
-    silence_limit = int(silence_s * SR / BLOCK)
+    preroll_n = math.ceil(PRE_ROLL_S * SR / BLOCK)
+    silence_limit = silence_frame_limit(silence_s, SR, BLOCK)
     max_blocks = int(MAX_UTT_S * SR / BLOCK)
     frame_dur = BLOCK / SR
     segs = []
@@ -55,7 +57,7 @@ def segment(probs: np.ndarray, silence_s: float) -> list[tuple[float, float, flo
     last_voice_idx = -1
     speech_len = 0
     for i, p in enumerate(probs):
-        voice = p >= 0.5
+        voice = p >= (release_threshold(0.5) if active else 0.5)
         if voice:
             last_voice_idx = i
             if not active:
@@ -76,7 +78,7 @@ def segment(probs: np.ndarray, silence_s: float) -> list[tuple[float, float, flo
                 segs.append((
                     round(start_idx * frame_dur, 2),
                     round(end_idx * frame_dur, 2),
-                    round((end_idx - 1 - last_voice_idx) * frame_dur + frame_dur, 2),
+                    round((i - last_voice_idx) * frame_dur, 2),
                 ))
             active = False
             silent = 0

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import config  # sets local model-cache environment before ML libraries are imported
+from vad_timing import release_threshold, silence_frame_limit, trailing_frames_to_keep
 
 
 def list_input_devices() -> list[dict[str, Any]]:
@@ -652,9 +653,9 @@ class AudioEngine:
         silent_blocks = 0
         last_voice_perf = 0.0
         last_voice_wall = 0.0
-        silence_limit = int(config.VAD_SILENCE_SECONDS * config.SAMPLE_RATE / block)
         max_blocks = int(config.VAD_MAX_UTTERANCE_SECONDS * config.SAMPLE_RATE / block)
         last_error = 0.0
+        last_overflow_warning = 0.0
         try:
             requested_device = config.INPUT_AUDIO_DEVICE
             try:
@@ -674,7 +675,12 @@ class AudioEngine:
                 while not self._stop.is_set():
                     raw, overflowed = stream.read(block)
                     if overflowed:
-                        continue
+                        # PortAudio can return a valid block after losing earlier samples.
+                        # Process it instead of discarding another 32 ms of speech.
+                        now = time.monotonic()
+                        if now - last_overflow_warning > 15:
+                            self.events.put(("error", "Ingresso audio in ritardo: alcuni campioni potrebbero mancare."))
+                            last_overflow_warning = now
                     if self._input_blocked():
                         preroll.clear()
                         speech_blocks.clear()
@@ -688,7 +694,8 @@ class AudioEngine:
                     preroll.append(samples)
                     with torch.inference_mode():
                         probability = float(self._vad(torch.from_numpy(samples), config.SAMPLE_RATE).item())
-                    if probability >= config.VAD_THRESHOLD:
+                    threshold = release_threshold(config.VAD_THRESHOLD) if active else config.VAD_THRESHOLD
+                    if probability >= threshold:
                         last_voice_perf = time.perf_counter()
                         last_voice_wall = time.time()
                         if not active:
@@ -702,6 +709,7 @@ class AudioEngine:
                     elif active:
                         speech_blocks.append(samples)
                         silent_blocks += 1
+                    silence_limit = silence_frame_limit(config.VAD_SILENCE_SECONDS, config.SAMPLE_RATE, block)
                     if active and (silent_blocks >= silence_limit or len(speech_blocks) >= max_blocks):
                         duration = len(speech_blocks) * block / config.SAMPLE_RATE
                         vad_closed_at = time.perf_counter()
@@ -710,7 +718,10 @@ class AudioEngine:
                             datetime.fromtimestamp(last_voice_wall, timezone.utc).isoformat(timespec="milliseconds")
                             if last_voice_wall else None
                         )
-                        utterance = np.concatenate(speech_blocks) if speech_blocks else np.empty(0, dtype=np.float32)
+                        keep = trailing_frames_to_keep(silent_blocks, config.SAMPLE_RATE, block)
+                        discard = silent_blocks - keep
+                        asr_blocks = speech_blocks[:-discard] if discard else speech_blocks
+                        utterance = np.concatenate(asr_blocks) if asr_blocks else np.empty(0, dtype=np.float32)
                         self._vad.reset_states()
                         active = False
                         speech_blocks = []

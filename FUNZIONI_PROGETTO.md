@@ -4,6 +4,8 @@ Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le 
 
 ## Aggiornamenti dopo l’audit
 
+- `vad_timing.release_threshold`, `silence_frame_limit` e `trailing_frames_to_keep` condividono le regole di mantenimento voce, attesa e coda per Whisper. `_capture_loop` conserva il blocco ricevuto dopo un overflow e segnala la possibile perdita precedente. `tools/vad_sim.py` usa le stesse soglie temporali e di mantenimento.
+
 - `main._wait_confirmation` accetta risposte esplicite, separa il testo scritto dal contesto allegato e restituisce gli eventi estranei alla coda.
 - `main._INTERACTIVE_ACTIVE` segnala i turni interattivi alle chiamate Ollama in background. La golden suite si interrompe quando serve la precedenza all’utente.
 - `memory_store.load_consolidation_cursor` e `save_consolidation_cursor` conservano in `data/consolidation_cursor.json` l’offset del log già elaborato. L’estrazione non valida non lo avanza.
