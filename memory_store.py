@@ -20,6 +20,7 @@ o il sistema a 3 livelli. Nessuna chiamata di rete.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import queue
 import re
@@ -469,7 +470,7 @@ def events_size() -> int:
         return 0
 
 
-def read_events_since(offset: int) -> tuple[list[dict[str, Any]], int]:
+def read_events_since(offset: int, limit: int | None = None) -> tuple[list[dict[str, Any]], int]:
     """Legge gli eventi JSONL dal byte offset dato; ritorna (eventi, nuovo offset)."""
     path = _events_path()
     try:
@@ -495,9 +496,40 @@ def read_events_since(offset: int) -> tuple[list[dict[str, Any]], int]:
                 offset = line_end
                 if isinstance(record, dict):
                     events.append(record)
+                    if limit is not None and len(events) >= limit:
+                        break
     except OSError:
         pass
     return events, offset
+
+
+def _events_identity() -> str:
+    path = _events_path()
+    stat = path.stat()
+    with path.open("rb") as handle:
+        first = handle.readline()
+    return f"{stat.st_ino}:{hashlib.sha256(first).hexdigest()}"
+
+
+def load_consolidation_cursor() -> int:
+    try:
+        data = json.loads((DATA_DIR / "consolidation_cursor.json").read_text(encoding="utf-8"))
+        offset = data["offset"]
+        if (type(offset) is int and 0 <= offset <= _events_path().stat().st_size
+                and data.get("identity") == _events_identity()):
+            return offset
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return 0
+
+
+def save_consolidation_cursor(offset: int) -> None:
+    _ensure_dir()
+    path = DATA_DIR / "consolidation_cursor.json"
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps({"offset": offset, "identity": _events_identity()}) + "\n",
+                         encoding="utf-8")
+    os.replace(temporary, path)
 
 
 # --- pending_facts.json (conferma vocale) ----------------------------------
@@ -725,7 +757,7 @@ def consolidate(events: list[dict[str, Any]], chat_fn) -> dict[str, Any]:
     content = message.get("content") if isinstance(message, dict) else ""
     candidates = validate_extraction(str(content or ""))
     if candidates is None:
-        return {"candidates": [], "auto": [], "pending": []}
+        return {"valid": False, "candidates": [], "auto": [], "pending": []}
     auto: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []
     for cand in candidates:

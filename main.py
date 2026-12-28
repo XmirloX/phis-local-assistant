@@ -1889,7 +1889,8 @@ def _consolidate_memory_once(offset: int, audio: AudioEngine) -> int:
     Ritorna il nuovo offset del log; in caso di errore (Ollama spento,
     output non valido) mantiene l'offset per ritentare al prossimo idle.
     """
-    events, new_offset = memory_store.read_events_since(offset)
+    events, new_offset = memory_store.read_events_since(
+        offset, limit=memory_store.MAX_EVENTS_PER_CONSOLIDATION)
     if not events:
         return offset
     try:
@@ -1901,7 +1902,15 @@ def _consolidate_memory_once(offset: int, audio: AudioEngine) -> int:
         if not config.STOP_FILE.exists():
             print(f"PHIS_MEMORY | consolidamento saltato: {str(exc)[:120]}", flush=True)
         return offset
-    applied = memory_store.apply_consolidation(result)
+    if result.get("valid") is False:
+        print("PHIS_MEMORY | Risposta non valida; riproverò al prossimo periodo inattivo.", flush=True)
+        return offset
+    try:
+        applied = memory_store.apply_consolidation(result)
+        memory_store.save_consolidation_cursor(new_offset)
+    except OSError as exc:
+        print(f"PHIS_MEMORY | Salvataggio non riuscito: {exc}", flush=True)
+        return offset
     total = len(result.get("candidates") or [])
     if total or applied["auto_added"] or applied["pending_queued"]:
         print(f"PHIS_MEMORY | consolidamento: {total} candidati, "
@@ -1922,7 +1931,7 @@ def _memory_idle_watcher(audio: AudioEngine, state: dict[str, Any]) -> None:
     ``state`` e' condiviso con il loop principale: ``busy`` e'
     True durante un turno, ``last`` e' il timestamp dell'ultima attivita'.
     """
-    offset = 0
+    offset = memory_store.load_consolidation_cursor()
     consolidating = False
 
     def worker() -> None:
