@@ -335,15 +335,18 @@ try {
 # e' gia' impostato non viene toccato; se resta vuoto il controllo e'
 # disattivato e qualsiasi account locale puo' usare Phis.
 $SettingsFile = Join-Path $ProjectRoot 'settings.json'
-if (Test-Path -LiteralPath $SettingsFile) {
-    try {
+try {
+    if (Test-Path -LiteralPath $SettingsFile) {
         $OwnerSettings = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $OwnerSettings.owner_windows_user) {
-            $OwnerSettings | Add-Member -NotePropertyName owner_windows_user -NotePropertyValue $env:USERNAME -Force
-            $OwnerSettings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
-            Write-Host "Account owner registrato in settings.json: $env:USERNAME"
-        }
-    } catch { Write-Warning "Impossibile registrare owner_windows_user in settings.json: $_" }
-}
+    } else {
+        $OwnerSettings = [pscustomobject]@{}
+    }
+    if (-not $OwnerSettings.owner_windows_user) {
+        $OwnerSettings | Add-Member -NotePropertyName owner_windows_user -NotePropertyValue $env:USERNAME -Force
+        # Senza BOM: config.py legge il file come UTF-8 semplice.
+        [IO.File]::WriteAllText($SettingsFile, ($OwnerSettings | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        Write-Host "Account owner registrato in settings.json: $env:USERNAME"
+    }
+} catch { Write-Warning "Impossibile registrare owner_windows_user in settings.json: $_" }
 Write-Host 'Avvio rapido: fai doppio clic sul collegamento sul Desktop.'
 
