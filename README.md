@@ -122,7 +122,7 @@ Il log registra una riga `PHIS_TURN_METRIC` per ogni richiesta riconosciuta. La 
 
 Senza argomenti, analizza `logs/phis*.log`, includendo gli archivi delle sessioni precedenti; per un singolo file, passa il percorso come argomento. I turni annullati vengono esclusi. Le misurazioni raccolte descrivono il PC e la configurazione correnti; non modificano impostazioni o prestazioni.
 
-La verifica proprietario controlla l'account Windows `mirko`; se Phis viene avviato sotto un account diverso tenta di bloccare la workstation e non avvia il microfono. Questo non è riconoscimento della voce: se qualcuno usa la sessione Windows di Mirko, Phis non sa distinguere quella persona da Mirko. Per proteggerti, blocca Windows quando ti allontani. Sentinel può essere disattivato da `config.py`.
+La verifica proprietario confronta l'account Windows corrente con `owner_windows_user` in `settings.json` (setup.ps1 vi registra l'utente corrente; in questa installazione è `mirko`; vuoto = controllo disattivato); se non corrisponde tenta di bloccare la workstation e non avvia il microfono. Questo non è riconoscimento della voce: se qualcuno usa la sessione Windows di Mirko, Phis non sa distinguere quella persona da Mirko. Per proteggerti, blocca Windows quando ti allontani. Sentinel può essere disattivato da `config.py`.
 
 La mappa completa dei moduli e di tutte le funzioni è in `FUNZIONI_PROGETTO.md`; lo stato di avanzamento in `STATO.md`; le scelte hardware in `limiti_hardware_e_scelte_phis.md`.
 

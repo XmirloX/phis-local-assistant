@@ -331,5 +331,19 @@ try {
 } catch {
     Write-Warning "Collegamento Desktop non creato: $_. Puoi avviare la finestra con start.ps1."
 }
+# Registra l'account Windows corrente come owner autorizzato. Se il campo
+# e' gia' impostato non viene toccato; se resta vuoto il controllo e'
+# disattivato e qualsiasi account locale puo' usare Phis.
+$SettingsFile = Join-Path $ProjectRoot 'settings.json'
+if (Test-Path -LiteralPath $SettingsFile) {
+    try {
+        $OwnerSettings = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $OwnerSettings.owner_windows_user) {
+            $OwnerSettings | Add-Member -NotePropertyName owner_windows_user -NotePropertyValue $env:USERNAME -Force
+            $OwnerSettings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
+            Write-Host "Account owner registrato in settings.json: $env:USERNAME"
+        }
+    } catch { Write-Warning "Impossibile registrare owner_windows_user in settings.json: $_" }
+}
 Write-Host 'Avvio rapido: fai doppio clic sul collegamento sul Desktop.'
 

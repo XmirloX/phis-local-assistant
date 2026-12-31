@@ -926,11 +926,14 @@ class PhisLauncher(ctk.CTk):
         ).grid(row=0, column=1, sticky="e")
 
         account = config.current_windows_user() or "non rilevato"
-        account_ok = account.casefold() == config.OWNER_WINDOWS_USER.casefold()
-        owner_color = GREEN if account_ok else RED
-        owner_text = (f"Account Windows: {account} · autorizzato per {config.OWNER_WINDOWS_USER}"
-                      if account_ok else
-                      f"Account Windows: {account} · non autorizzato; richiesto {config.OWNER_WINDOWS_USER}")
+        if config.OWNER_WINDOWS_USER:
+            account_ok = account.casefold() == config.OWNER_WINDOWS_USER.casefold()
+            owner_text = (f"Account Windows: {account} · autorizzato per {config.OWNER_WINDOWS_USER}"
+                          if account_ok else
+                          f"Account Windows: {account} · non autorizzato; richiesto {config.OWNER_WINDOWS_USER}")
+        else:
+            owner_color = GREEN
+            owner_text = f"Account Windows: {account} · controllo owner disattivato"
         self._label(assistant_card, owner_text, size=12, color=owner_color, bold=True).grid(
             row=6, column=0, columnspan=2, sticky="w", padx=17, pady=(12, 3))
         self._label(

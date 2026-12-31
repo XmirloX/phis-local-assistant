@@ -14,14 +14,14 @@ L'app gira con i normali permessi dell'account Windows che l'ha avviata. Gli scr
 4. Clipboard, titolo finestra, file e risultati dei comandi sono dati non attendibili. Il prompt dice al modello di non seguire istruzioni incorporate in questi contenuti.
 5. Se la conferma non è riconosciuta chiaramente o scade, l'azione non viene eseguita.
 6. Le azioni non amministrative di Windows si eseguono con l'identità corrente. Non c'è escalation automatica.
-7. All'avvio il programma confronta l'account Windows corrente con `OWNER_WINDOWS_USER = "mirko"`; se non corrisponde tenta il blocco della workstation e non apre il microfono. È un controllo dell'account di accesso, non identifica la persona che parla. Chiunque abbia accesso alla sessione Windows di Mirko può essere ascoltato come qualsiasi altra voce e potrebbe confermare un'azione. Non usare Phis come sistema di autenticazione.
+7. All'avvio il programma confronta l'account Windows corrente con `owner_windows_user` in `settings.json` (setup.ps1 vi scrive l'utente corrente; vuoto = controllo disattivato); se non corrisponde tenta il blocco della workstation e non apre il microfono. È un controllo dell'account di accesso, non identifica la persona che parla. Chiunque abbia accesso alla sessione Windows di Mirko può essere ascoltato come qualsiasi altra voce e potrebbe confermare un'azione. Non usare Phis come sistema di autenticazione.
 
 ## Matrice dei permessi
 
 | Livello | Operazioni | Regola |
 | --- | --- | --- |
 | 1 — lettura / avvio consentito | Clipboard, titolo finestra, metriche CPU/RAM/GPU/rete, ricerca e lettura di file di testo consentiti, apertura di app dal menu Start o del sito Google, richiesta esplicita di blocco Windows, cmdlet PowerShell nella whitelist di lettura | Esecuzione immediata. Lettura file limitata a 24 KB; clipboard a 14.000 caratteri; la ricerca restituisce al massimo 20 percorsi. |
-| 2 — modifica gestibile | Scrittura/sovrascrittura di documenti TXT o CSV consentiti, digitazione fino a 500 caratteri nella finestra attiva senza tasto Invio, terminazione non forzata di un processo | Phis annuncia l'azione e i suoi argomenti, poi ascolta per 10 secondi. Per la digitazione include nella conferma il titolo della finestra e il testo; se la finestra attiva cambia, annulla. Sono accettate le risposte «sì», «confermo» o «procedi». Rifiuto, mancata risposta o errore di riconoscimento annullano l'azione. |
+| 2 — modifica gestibile | Scrittura/sovrascrittura di documenti TXT o CSV consentiti, digitazione fino a 500 caratteri nella finestra attiva senza tasto Invio, terminazione non forzata di un processo, apertura di URL/ricerche web proposti dal modello (`open_url`) | Phis annuncia l'azione e i suoi argomenti, poi ascolta per 10 secondi. Per la digitazione include nella conferma il titolo della finestra e il testo; se la finestra attiva cambia, annulla. Sono accettate le risposte «sì», «confermo» o «procedi». Rifiuto, mancata risposta o errore di riconoscimento annullano l'azione. |
 | 3 — critica/distruttiva | Rimozione di percorsi, cancellazione contenuti, formattazione, modifica del registro, spegnimento o riavvio riconosciuti dal classificatore | Disabilitata finché `ALLOW_DESTRUCTIVE = False`. Se abilitata, richiede prima «confermo azione critica» e poi «confermo eliminazione», ciascuna entro 10 secondi. Le radici protette non possono essere cancellate. |
 
 Le soglie, i livelli e le applicazioni sono in `config.py`. Il dispatcher ha un fallback conservativo: uno strumento senza livello esplicito è trattato come livello 3.
@@ -50,7 +50,7 @@ schermo allegato. Gli eventi estranei vengono restituiti alla coda. La
 conferma resta esposta a chiunque possa usare la sessione o il microfono.
 L’anteprima è mostrata anche nello stato dell’interfaccia.
 
-La conferma vocale è un'interazione esplicita, non un'autenticazione biometrica. Chiunque sia udibile dal microfono può pronunciare la conferma. La voce sintetica annuncia il testo prima di procedere; la conferma non è valida se il riconoscimento non rileva una frase prevista. Le azioni di livello 3 restano bloccate per default. Il controllo `mirko` verifica soltanto quale account Windows ha avviato il programma; non rileva i cambi di parlante all'interno di quella sessione.
+La conferma vocale è un'interazione esplicita, non un'autenticazione biometrica. Chiunque sia udibile dal microfono può pronunciare la conferma. La voce sintetica annuncia il testo prima di procedere; la conferma non è valida se il riconoscimento non rileva una frase prevista. Le azioni di livello 3 restano bloccate per default. Il controllo `owner_windows_user` verifica soltanto quale account Windows ha avviato il programma; non rileva i cambi di parlante all'interno di quella sessione.
 
 Clipboard e file possono contenere dati personali o credenziali: quando la richiesta li nomina, Phis li passa al modello locale per la risposta. Il contenuto rimane in memoria durante il turno, ma il programma non promette isolamento da log o dump gestiti da Windows/Ollama.
 
@@ -93,7 +93,7 @@ Il budget è una stima, senza garanzia del driver. WDDM, display, altri processi
 
 ## Limiti residui
 
-- I percorsi di VS Code vengono verificati rispetto alle radici consentite e ai percorsi bloccati. Gli URL Teams richiedono HTTPS e un host Teams consentito. Gli URL web generici restano accessibili senza conferma, inclusi gli indirizzi locali.
+- I percorsi di VS Code vengono verificati rispetto alle radici consentite e ai percorsi bloccati. Gli URL Teams richiedono HTTPS e un host Teams consentito. `open_url` (URL e ricerche proposti dal modello) richiede conferma vocale di livello 2; le azioni web del catalogo deterministico `app_actions` restano ai livelli dichiarati in `app_actions.json`.
 - `type_text` richiede la conferma del dispatcher e blocca i terminali riconosciuti per processo. Il terminale integrato di VS Code può risultare indistinguibile dall'editor.
 - L'ispezione dei collegamenti cerca riferimenti nei byte e non risolve ogni possibile destinazione. I controlli sui percorsi non eliminano le condizioni di gara tra verifica e utilizzo.
 

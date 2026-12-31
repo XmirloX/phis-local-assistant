@@ -194,8 +194,9 @@ class Api:
             "settings": dict(config.USER_SETTINGS),
             "owner": config.current_windows_user() or "",
             "owner_name": config.OWNER_WINDOWS_USER,
-            "owner_ok": (config.current_windows_user() or "").casefold()
-                        == config.OWNER_WINDOWS_USER.casefold(),
+            "owner_ok": (not config.OWNER_WINDOWS_USER
+                         or (config.current_windows_user() or "").casefold()
+                            == config.OWNER_WINDOWS_USER.casefold()),
             "models": list(self._ollama_models),
             "ollama_online": self._ollama_online,
             "engines": {"whisper": self._whisper_state, "piper": self._piper_state,

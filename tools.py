@@ -320,7 +320,13 @@ def _within_roots(path: str | Path, roots: tuple[Path, ...], *, write: bool = Fa
 
 
 def is_owner_account() -> bool:
-    """Check the signed-in Windows account; this does not identify a speaker."""
+    """Check the signed-in Windows account; this does not identify a speaker.
+
+    Se ``OWNER_WINDOWS_USER`` e' vuoto (impostazione non configurata) il
+    controllo e' disattivato e qualunque account locale e' accettato.
+    """
+    if not config.OWNER_WINDOWS_USER:
+        return True
     current_user = config.current_windows_user()
     return bool(current_user) and current_user.casefold() == config.OWNER_WINDOWS_USER.casefold()
 

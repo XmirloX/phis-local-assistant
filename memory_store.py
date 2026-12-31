@@ -203,7 +203,12 @@ def list_facts() -> list[dict[str, Any]]:
     try:
         stamp = _profile_path().stat().st_mtime_ns
     except OSError:
-        stamp = None
+        # File assente: il cache non deve conservare fatti di una
+        # versione precedente (stamp=None e' anche il segnaposto di
+        # "cache sporca", quindi il confronto da solo non basta).
+        _PROFILE_CACHE["stamp"] = None
+        _PROFILE_CACHE["facts"] = []
+        return []
     if _PROFILE_CACHE["stamp"] != stamp:
         facts = _load_profile()["facts"]
         # Prima per data decrescente, poi stabile per gruppo: confermati

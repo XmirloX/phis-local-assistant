@@ -2062,7 +2062,10 @@ def main() -> int:
         except Exception as exc:
             print(f"Blocco Windows non riuscito: {exc}", flush=True)
         return 2
-    print(f"Account Windows autorizzato: {config.OWNER_WINDOWS_USER}. Questo non identifica la voce di chi parla.", flush=True)
+    if config.OWNER_WINDOWS_USER:
+        print(f"Account Windows autorizzato: {config.OWNER_WINDOWS_USER}. Questo non identifica la voce di chi parla.", flush=True)
+    else:
+        print("Controllo account owner disattivato (owner_windows_user vuoto).", flush=True)
     print(f"Modello: {config.OLLAMA_MODEL_NAME} | contesto: {config.OLLAMA_CONTEXT} | "
           f"Sentinel: {'attivo' if config.SENTINEL_ENABLED else 'disattivato'}")
     chat_only = (os.environ.get("PHIS_CHAT_ONLY", "").strip() == "1"

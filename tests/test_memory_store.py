@@ -65,6 +65,21 @@ class TestProfileFacts(MemoryStoreCase):
                     "confidenza", "stato"):
             self.assertIn(key, entry)
 
+    def test_list_facts_empty_when_profile_deleted(self):
+        memory_store.add_fact("Fatto qualunque", "preferenza")
+        memory_store.list_facts()  # popola la cache con stamp reale
+        # Una scrittura marca la cache sporca (stamp=None) senza
+        # svuotarla: se a questo punto profile.json viene cancellato
+        # esternamente, stamp=None deve comunque significare "vuoto".
+        memory_store.add_fact("Altro fatto", "preferenza")
+        (memory_store.DATA_DIR / "profile.json").unlink()
+        self.assertEqual(memory_store.list_facts(), [])
+        # E il caso semplice: file cancellato senza scritture intercorse.
+        memory_store.add_fact("Terzo fatto", "preferenza")
+        memory_store.list_facts()
+        (memory_store.DATA_DIR / "profile.json").unlink()
+        self.assertEqual(memory_store.list_facts(), [])
+
     def test_duplicate_updates_instead_of_duplicating(self):
         memory_store.add_fact("Uso VS Code", "app", confidenza=0.5)
         memory_store.add_fact("uso vs code", "app", confidenza=0.9)

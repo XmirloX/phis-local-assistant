@@ -176,7 +176,9 @@ class TestOpenUrl(unittest.TestCase):
         self.assertIn("open_url", names)
         self.assertIn("open_url", tools._HANDLERS)
         import config
-        self.assertEqual(config.TOOL_PERMISSION_LEVELS["open_url"], 1)
+        # Livello 2: gli URL proposti dal modello richiedono conferma
+        # (una stringa malevola in file/appunti potrebbe virarci dentro).
+        self.assertEqual(config.TOOL_PERMISSION_LEVELS["open_url"], 2)
 
     def test_open_url_builds_search_url(self):
         # non apriamo davvero il browser: verifichiamo solo la costruzione

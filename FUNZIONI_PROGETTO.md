@@ -66,7 +66,7 @@ Documento tecnico per passare il progetto a un'altra AI. Descrive i moduli e le 
 - `current_windows_user() -> str`: legge il nome utente tramite API Windows; non si basa sul testo riconosciuto dal microfono.
 - Imposta le cartelle locali per cache e modelli. Non aggiunge le DLL in `models/cuda` al percorso di ricerca; Whisper è CPU.
 
-Valori principali: assistente `Phis`; proprietario Windows `mirko` (controllo dell'account, non della voce); tag `phis-uncensored`; Ollama `http://localhost:11434`; contesto 8192; risposta massima 192 token in modalità rapida o 384 in modalità più precisa; keep-alive Ollama 5 minuti di default (`settings.json` può sovrascriverlo: attualmente `15m`); guard GPU iniziale di 3300 MB; Whisper `base` CPU int8 e beam 1 in modalità rapida; ingresso audio 16 kHz, dispositivo predefinito Windows, guadagno 1,00×, soglia VAD 0,50, pausa iniziale 0,40 s; sessione vocale 5 minuti; voce Piper `it_IT-paola-medium`; Sentinel ogni 20 secondi; azioni distruttive disabilitate; tool calling `bundles` di default con override `qwen2.5-coder:3b → off`. Modello Ollama: `DEFAULT_OLLAMA_MODEL = phis-uncensored` (derivato da Llama 3.2 3B Q4_K_M, fallback Anything-2 4B Lite), ma quello effettivo è `settings.json → ollama_model` (attualmente `llama3.2:latest`) e si cambia dalle Impostazioni senza riavvio. `asr_prompt_mode` (`vocab`|`profile`) decide se l'`initial_prompt` di Whisper usa solo il vocabolario del sistema o anche i fatti confermati del profilo utente.
+Valori principali: assistente `Phis`; proprietario Windows da `settings.json → owner_windows_user` (setup.ps1 registra l'utente corrente; qui `mirko`, vuoto = controllo disattivato); tag `phis-uncensored`; Ollama `http://localhost:11434`; contesto 8192; risposta massima 192 token in modalità rapida o 384 in modalità più precisa; keep-alive Ollama 5 minuti di default (`settings.json` può sovrascriverlo: attualmente `15m`); guard GPU iniziale di 3300 MB; Whisper `base` CPU int8 e beam 1 in modalità rapida; ingresso audio 16 kHz, dispositivo predefinito Windows, guadagno 1,00×, soglia VAD 0,50, pausa iniziale 0,40 s; sessione vocale 5 minuti; voce Piper `it_IT-paola-medium`; Sentinel ogni 20 secondi; azioni distruttive disabilitate; tool calling `bundles` di default con override `qwen2.5-coder:3b → off`. Modello Ollama: `DEFAULT_OLLAMA_MODEL = phis-uncensored` (derivato da Llama 3.2 3B Q4_K_M, fallback Anything-2 4B Lite), ma quello effettivo è `settings.json → ollama_model` (attualmente `llama3.2:latest`) e si cambia dalle Impostazioni senza riavvio. `asr_prompt_mode` (`vocab`|`profile`) decide se l'`initial_prompt` di Whisper usa solo il vocabolario del sistema o anche i fatti confermati del profilo utente.
 
 ### `main.py`
 
@@ -210,7 +210,7 @@ Valori principali: assistente `Phis`; proprietario Windows `mirko` (controllo de
 - `system_diagnostics() -> str`: riassume CPU, RAM, rete, processi e GPU.
 - `search_local_files(query: str) -> str`: cerca nomi di file nelle radici autorizzate, saltando cache e ambienti virtuali; massimo 20 risultati.
 - `read_text_file(path: str) -> str`: legge file di testo autorizzati fino al limite configurato.
-- `is_owner_account() -> bool`: confronta l'account Windows corrente con `OWNER_WINDOWS_USER`; non identifica chi parla.
+- `is_owner_account() -> bool`: confronta l'account Windows corrente con `OWNER_WINDOWS_USER` (da `settings.json → owner_windows_user`; vuoto = sempre vero, controllo disattivato); non identifica chi parla.
 - `lock_computer() -> str`: richiede a `user32.LockWorkStation` il blocco della sessione Windows corrente.
 - `normalize_app_key(text)` (in `config.py`): chiave canonica dei nomi app — minuscolo, senza accenti né punteggiatura.
 - `_load_app_aliases()` (in `config.py`): legge e valida `app_aliases.json` (tabella `apps` nome→bersaglio: `nome.exe` o URI `ms-*`/`file:`); JSON non valido → warning `PHIS_STATUS:WARNING` e fallback agli alias predefiniti nel codice.
@@ -229,7 +229,7 @@ Valori principali: assistente `Phis`; proprietario Windows `mirko` (controllo de
 - `delete_path(path: str) -> str`: rimuove un percorso autorizzato; resta disabilitato finché `ALLOW_DESTRUCTIVE` è `False`.
 - `dispatch_tool(name, arguments, confirm) -> str`: risolve lo strumento, applica livello e conferme, poi chiama il gestore.
 
-Strumenti esposti a Ollama: `read_clipboard`, `active_window_title`, `list_open_windows`, `system_diagnostics`, `search_local_files`, `read_text_file`, `list_dir`, `read_file_range`, `open_application`, `open_url`, `write_text_file`, `replace_in_file`, `type_text`, `terminate_process`, `run_powershell`, `delete_path`, `lock_computer`. Il modello non può aggiungerne altri né cambiare i permessi. `open_url` apre URL/ricerche web (Google/Brave) e riusa le finestre browser già aperte; `list_open_windows` enumera le finestre visibili con processo (esclude Phis e webview interni).
+Strumenti esposti a Ollama: `read_clipboard`, `active_window_title`, `list_open_windows`, `system_diagnostics`, `search_local_files`, `read_text_file`, `list_dir`, `read_file_range`, `open_application`, `open_url`, `write_text_file`, `replace_in_file`, `type_text`, `terminate_process`, `run_powershell`, `delete_path`, `lock_computer`. Il modello non può aggiungerne altri né cambiare i permessi. `open_url` apre URL/ricerche web (Google/Brave) a livello 2 (conferma vocale: gli URL proposti dal modello possono contenere dati trafugati da file/appunti) e riusa le finestre browser già aperte; `list_open_windows` enumera le finestre visibili con processo (esclude Phis e webview interni).
 
 ### `app_actions.py` — catalogo azioni deterministiche
 
@@ -314,7 +314,7 @@ Controlla `.venv`, imposta le cartelle cache, rimuove un vecchio marker di stop,
 
 ## File di supporto
 
-- `requirements.txt`: dipendenze Python, incluso runtime ONNX CPU per Silero.
+- `requirements.txt`: dipendenze Python, incluso runtime ONNX CPU per Silero e `pystray` per l'icona nella barra di sistema.
 - `Modelfile`: modello base e parametri Ollama di riferimento.
 - `SECURITY_POLICY.md`: livelli, conferme vocali e limiti degli strumenti.
 - `settings.json`: preferenze della GUI mantenute accanto al progetto per poterle spostare con la cartella.

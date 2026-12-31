@@ -68,6 +68,9 @@ _DEFAULT_USER_SETTINGS = {
     "asr_firstword_fix": False, # correzione prima parola comando (edit distance)
     "confirm_strict": False,    # conferma solo con whitelist + confidenza ASR
     "tool_arg_validation": False,  # normalizza/valida argomenti tool pre-dispatch
+    # Account Windows autorizzato a usare Phis: setup.ps1 ci scrive
+    # l'utente corrente. Vuoto = controllo disattivato.
+    "owner_windows_user": "",
 }
 
 
@@ -144,6 +147,9 @@ def _validated_settings(raw: object) -> dict[str, object]:
                 "asr_firstword_fix", "confirm_strict", "tool_arg_validation"):
         if isinstance(raw.get(key), bool):
             settings[key] = raw[key]
+    owner = raw.get("owner_windows_user")
+    if isinstance(owner, str) and len(owner.strip()) <= 64:
+        settings["owner_windows_user"] = owner.strip()
     return settings
 
 
@@ -233,7 +239,7 @@ def refresh_user_settings() -> dict[str, object]:
     global USER_SETTINGS
     global OLLAMA_MODEL_NAME, OLLAMA_MAX_TOKENS, OLLAMA_KEEP_ALIVE, OLLAMA_CONTEXT
     global VAD_THRESHOLD, VAD_SILENCE_SECONDS, INPUT_AUDIO_DEVICE, INPUT_GAIN
-    global WHISPER_MODEL, WHISPER_BEAM_SIZE, FOLLOWUP_SECONDS
+    global WHISPER_MODEL, WHISPER_BEAM_SIZE, FOLLOWUP_SECONDS, OWNER_WINDOWS_USER
     USER_SETTINGS = _load_user_settings()
     OLLAMA_MODEL_NAME = str(USER_SETTINGS["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
     OLLAMA_MAX_TOKENS = 192 if USER_SETTINGS["response_mode"] == "fast" else 384
@@ -246,6 +252,7 @@ def refresh_user_settings() -> dict[str, object]:
     WHISPER_MODEL = str(USER_SETTINGS["whisper_model"])
     WHISPER_BEAM_SIZE = 1 if USER_SETTINGS["response_mode"] == "fast" else 3
     FOLLOWUP_SECONDS = int(USER_SETTINGS["followup_seconds"])
+    OWNER_WINDOWS_USER = str(USER_SETTINGS.get("owner_windows_user") or "").strip()
     return dict(USER_SETTINGS)
 
 
@@ -434,7 +441,9 @@ TOOL_PERMISSION_LEVELS = {
     "search_local_files": 1,
     "read_text_file": 1,
     "open_application": 1,
-    "open_url": 1,
+    # URL proposti dal modello (possibile esfiltrazione da file/appunti
+    # malevoli) richiedono conferma vocale come le altre azioni visibili.
+    "open_url": 2,
     "write_text_file": 2,
     "replace_in_file": 2,
     "list_dir": 1,
@@ -446,7 +455,7 @@ TOOL_PERMISSION_LEVELS = {
     "lock_computer": 1,
 }
 
-OWNER_WINDOWS_USER = "mirko"
+OWNER_WINDOWS_USER = str(USER_SETTINGS.get("owner_windows_user") or "").strip()
 _profile = Path.home()
 _user_folders = tuple(_profile / name for name in ("Documents", "Desktop", "Downloads", "Pictures", "Music", "Videos"))
 _onedrive = Path(os.environ["OneDrive"]) if os.environ.get("OneDrive") else None
